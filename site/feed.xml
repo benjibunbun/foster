@@ -5,8 +5,15 @@
   <subtitle>Critical open source packages that became unmaintained, or gained security advisories no release fixes.</subtitle>
   <link href="https://foster-oss.github.io/foster/"/>
   <link rel="self" href="https://foster-oss.github.io/foster/feed.xml"/>
-  <updated>2026-12-14T19:27:04.003Z</updated>
+  <updated>2026-12-21T10:43:22.879Z</updated>
   <author><name>Foster</name></author>
+  <entry>
+    <id>https://foster-oss.github.io/foster/#2026-12-21</id>
+    <title>Orphan Index 2026-12-21: 10 newly unmaintained, 0 with new unfixed advisories, 14 maintained again</title>
+    <updated>2026-12-21T10:43:22.879Z</updated>
+    <link href="https://foster-oss.github.io/foster/"/>
+    <content type="html">&lt;h3&gt;Newly unmaintained&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;npm &lt;b&gt;asynckit&lt;/b&gt; (1.6M dependent repos) → dormant&lt;/li&gt;&lt;li&gt;npm &lt;b&gt;shallowequal&lt;/b&gt; (707K dependent repos) → dormant&lt;/li&gt;&lt;li&gt;packagist &lt;b&gt;doctrine/common&lt;/b&gt; (106K dependent repos) → dead&lt;/li&gt;&lt;li&gt;go &lt;b&gt;sigs.k8s.io/yaml&lt;/b&gt; (62K dependent repos) → dormant&lt;/li&gt;&lt;li&gt;go &lt;b&gt;github.com/evanphx/json-patch&lt;/b&gt; (44K dependent repos) → dead&lt;/li&gt;&lt;li&gt;rubygems &lt;b&gt;backports&lt;/b&gt; (44K dependent repos) → dormant&lt;/li&gt;&lt;li&gt;packagist &lt;b&gt;league/fractal&lt;/b&gt; (6.7K dependent repos) → dormant&lt;/li&gt;&lt;li&gt;rubygems &lt;b&gt;i18n_data&lt;/b&gt; (3.7K dependent repos) → dead&lt;/li&gt;&lt;li&gt;packagist &lt;b&gt;http-interop/http-factory-guzzle&lt;/b&gt; (2.9K dependent repos) → dormant&lt;/li&gt;&lt;li&gt;cargo &lt;b&gt;dlv-list&lt;/b&gt; (2.8K dependent repos) → dead&lt;/li&gt;&lt;/ul&gt;&lt;h3&gt;Maintained again&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;npm &lt;b&gt;html-entities&lt;/b&gt; (3.1M dependent repos)&lt;/li&gt;&lt;li&gt;npm &lt;b&gt;babel-plugin-dynamic-import-node&lt;/b&gt; (3M dependent repos)&lt;/li&gt;&lt;li&gt;packagist &lt;b&gt;doctrine/annotations&lt;/b&gt; (139K dependent repos)&lt;/li&gt;&lt;li&gt;cargo &lt;b&gt;strsim&lt;/b&gt; (57K dependent repos)&lt;/li&gt;&lt;li&gt;pypi &lt;b&gt;h11&lt;/b&gt; (39K dependent repos)&lt;/li&gt;&lt;li&gt;cargo &lt;b&gt;httpdate&lt;/b&gt; (29K dependent repos)&lt;/li&gt;&lt;li&gt;packagist &lt;b&gt;mikey179/vfsstream&lt;/b&gt; (18K dependent repos)&lt;/li&gt;&lt;li&gt;go &lt;b&gt;github.com/sagikazarmark/crypt&lt;/b&gt; (16K dependent repos)&lt;/li&gt;&lt;li&gt;packagist &lt;b&gt;php-cs-fixer/diff&lt;/b&gt; (12K dependent repos)&lt;/li&gt;&lt;li&gt;packagist &lt;b&gt;behat/mink-browserkit-driver&lt;/b&gt; (8.7K dependent repos)&lt;/li&gt;&lt;li&gt;packagist &lt;b&gt;friendsofsymfony/jsrouting-bundle&lt;/b&gt; (2.7K dependent repos)&lt;/li&gt;&lt;li&gt;pypi &lt;b&gt;pydata-google-auth&lt;/b&gt; (829 dependent repos)&lt;/li&gt;&lt;li&gt;rubygems &lt;b&gt;bootboot&lt;/b&gt; (1 dependent repos)&lt;/li&gt;&lt;li&gt;npm &lt;b&gt;is-data-view&lt;/b&gt; (0 dependent repos)&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
   <entry>
     <id>https://foster-oss.github.io/foster/#2026-12-14</id>
     <title>Orphan Index 2026-12-14: 11 newly unmaintained, 0 with new unfixed advisories, 11 maintained again</title>

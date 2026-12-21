@@ -1,5 +1,252 @@
 [
  {
+  "date": "2026-12-21T10:43:22.879Z",
+  "since": "2026-12-14T19:27:04.003Z",
+  "newlyUnmaintained": [
+   {
+    "ecosystem": "npm",
+    "name": "asynckit",
+    "status": "dormant",
+    "dependentRepos": 1640325,
+    "downloadsLastMonth": 803052063,
+    "from": "active",
+    "reasons": [
+     "no release for 12 months",
+     "no push for 12 months"
+    ]
+   },
+   {
+    "ecosystem": "npm",
+    "name": "shallowequal",
+    "status": "dormant",
+    "dependentRepos": 707128,
+    "downloadsLastMonth": 93348858,
+    "from": "active",
+    "reasons": [
+     "no release for 8.5 years",
+     "no push for 12 months"
+    ]
+   },
+   {
+    "ecosystem": "packagist",
+    "name": "doctrine/common",
+    "status": "dead",
+    "dependentRepos": 106320,
+    "downloadsLastMonth": null,
+    "from": "active",
+    "reasons": [
+     "source repository is archived"
+    ]
+   },
+   {
+    "ecosystem": "go",
+    "name": "sigs.k8s.io/yaml",
+    "status": "dormant",
+    "dependentRepos": 62246,
+    "downloadsLastMonth": null,
+    "from": "active",
+    "reasons": [
+     "no release for 17 months",
+     "no push for 12 months"
+    ]
+   },
+   {
+    "ecosystem": "go",
+    "name": "github.com/evanphx/json-patch",
+    "status": "dead",
+    "dependentRepos": 44181,
+    "downloadsLastMonth": null,
+    "from": "active",
+    "reasons": [
+     "8 issue(s)/PR(s) opened in the past year, none closed or merged",
+     "last push 12 months ago"
+    ]
+   },
+   {
+    "ecosystem": "rubygems",
+    "name": "backports",
+    "status": "dormant",
+    "dependentRepos": 43955,
+    "downloadsLastMonth": null,
+    "from": "active",
+    "reasons": [
+     "no release for 12 months",
+     "no push for 12 months"
+    ]
+   },
+   {
+    "ecosystem": "packagist",
+    "name": "league/fractal",
+    "status": "dormant",
+    "dependentRepos": 6650,
+    "downloadsLastMonth": null,
+    "from": "active",
+    "reasons": [
+     "no release for 13 months",
+     "no push for 12 months"
+    ]
+   },
+   {
+    "ecosystem": "rubygems",
+    "name": "i18n_data",
+    "status": "dead",
+    "dependentRepos": 3670,
+    "downloadsLastMonth": null,
+    "from": "active",
+    "reasons": [
+     "1 issue(s)/PR(s) opened in the past year, none closed or merged",
+     "last push 12 months ago"
+    ]
+   },
+   {
+    "ecosystem": "packagist",
+    "name": "http-interop/http-factory-guzzle",
+    "status": "dormant",
+    "dependentRepos": 2874,
+    "downloadsLastMonth": null,
+    "from": "active",
+    "reasons": [
+     "no release for 12 months",
+     "no push for 12 months"
+    ]
+   },
+   {
+    "ecosystem": "cargo",
+    "name": "dlv-list",
+    "status": "dead",
+    "dependentRepos": 2796,
+    "downloadsLastMonth": null,
+    "from": "active",
+    "reasons": [
+     "1 issue(s)/PR(s) opened in the past year, none closed or merged",
+     "last push 12 months ago"
+    ]
+   }
+  ],
+  "recovered": [
+   {
+    "ecosystem": "npm",
+    "name": "html-entities",
+    "status": "active",
+    "dependentRepos": 3072516,
+    "downloadsLastMonth": 269501361,
+    "from": "dormant"
+   },
+   {
+    "ecosystem": "npm",
+    "name": "babel-plugin-dynamic-import-node",
+    "status": "active",
+    "dependentRepos": 2991665,
+    "downloadsLastMonth": 30037531,
+    "from": "dormant"
+   },
+   {
+    "ecosystem": "packagist",
+    "name": "doctrine/annotations",
+    "status": "active",
+    "dependentRepos": 139145,
+    "downloadsLastMonth": null,
+    "from": "dormant"
+   },
+   {
+    "ecosystem": "cargo",
+    "name": "strsim",
+    "status": "active",
+    "dependentRepos": 57144,
+    "downloadsLastMonth": null,
+    "from": "dead"
+   },
+   {
+    "ecosystem": "pypi",
+    "name": "h11",
+    "status": "active",
+    "dependentRepos": 39276,
+    "downloadsLastMonth": 1061813970,
+    "from": "dormant"
+   },
+   {
+    "ecosystem": "cargo",
+    "name": "httpdate",
+    "status": "active",
+    "dependentRepos": 29446,
+    "downloadsLastMonth": null,
+    "from": "dead"
+   },
+   {
+    "ecosystem": "packagist",
+    "name": "mikey179/vfsstream",
+    "status": "active",
+    "dependentRepos": 17800,
+    "downloadsLastMonth": null,
+    "from": "dead"
+   },
+   {
+    "ecosystem": "go",
+    "name": "github.com/sagikazarmark/crypt",
+    "status": "active",
+    "dependentRepos": 15581,
+    "downloadsLastMonth": null,
+    "from": "dormant"
+   },
+   {
+    "ecosystem": "packagist",
+    "name": "php-cs-fixer/diff",
+    "status": "active",
+    "dependentRepos": 12334,
+    "downloadsLastMonth": null,
+    "from": "dead"
+   },
+   {
+    "ecosystem": "packagist",
+    "name": "behat/mink-browserkit-driver",
+    "status": "active",
+    "dependentRepos": 8682,
+    "downloadsLastMonth": null,
+    "from": "dormant"
+   },
+   {
+    "ecosystem": "packagist",
+    "name": "friendsofsymfony/jsrouting-bundle",
+    "status": "active",
+    "dependentRepos": 2660,
+    "downloadsLastMonth": null,
+    "from": "dead"
+   },
+   {
+    "ecosystem": "pypi",
+    "name": "pydata-google-auth",
+    "status": "active",
+    "dependentRepos": 829,
+    "downloadsLastMonth": 14084732,
+    "from": "dead"
+   },
+   {
+    "ecosystem": "rubygems",
+    "name": "bootboot",
+    "status": "active",
+    "dependentRepos": 1,
+    "downloadsLastMonth": null,
+    "from": "dormant"
+   },
+   {
+    "ecosystem": "npm",
+    "name": "is-data-view",
+    "status": "active",
+    "dependentRepos": 0,
+    "downloadsLastMonth": 499361252,
+    "from": "dormant"
+   }
+  ],
+  "newUnfixed": [],
+  "resolvedUnfixed": [],
+  "counts": {
+   "newlyUnmaintained": 10,
+   "recovered": 14,
+   "newUnfixed": 0,
+   "resolvedUnfixed": 0
+  }
+ },
+ {
   "date": "2026-12-14T19:27:04.003Z",
   "since": "2026-12-07T13:38:09.602Z",
   "newlyUnmaintained": [
