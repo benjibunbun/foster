@@ -1,85 +1,73 @@
 {
-  "generatedAt": "2026-12-21T10:43:22.879Z",
+  "generatedAt": "2026-12-28T11:40:26.062Z",
   "totals": {
-    "packages": 5797,
-    "active": 4178,
-    "dormant": 1058,
-    "dead": 561,
-    "unknown": 0,
-    "unmaintainedDownloadsPerMonth": 202590756791,
-    "deadDownloadsPerMonth": 66951999899,
-    "unmaintainedDependentRepos": 934219590,
-    "deadDependentRepos": 310708409,
-    "unpatchedAdvisories": 41,
-    "packagesWithUnpatchedAdvisories": 15,
-    "orphanedWithUnpatchedAdvisories": 10,
-    "singlePublisherUnmaintained": 818,
-    "unmaintainedWithFunding": 520
+    "packages": 6381,
+    "active": 5027,
+    "dormant": 895,
+    "dead": 458,
+    "unknown": 1,
+    "unmaintainedDownloadsPerMonth": 210005740238,
+    "deadDownloadsPerMonth": 68627513481,
+    "unmaintainedDependentRepos": 2985820614,
+    "deadDependentRepos": 1056429221,
+    "unpatchedAdvisories": 23,
+    "packagesWithUnpatchedAdvisories": 14,
+    "orphanedWithUnpatchedAdvisories": 5,
+    "singlePublisherUnmaintained": 647,
+    "unmaintainedWithFunding": 411
   },
   "byEcosystem": {
-    "cargo": {
-      "packages": 813,
-      "active": 633,
-      "dormant": 109,
-      "dead": 71,
-      "unknown": 0
-    },
     "go": {
-      "packages": 645,
-      "active": 353,
-      "dormant": 170,
-      "dead": 122,
-      "unknown": 0
-    },
-    "packagist": {
-      "packages": 548,
-      "active": 430,
-      "dormant": 61,
-      "dead": 57,
+      "packages": 791,
+      "active": 450,
+      "dormant": 208,
+      "dead": 133,
       "unknown": 0
     },
     "npm": {
-      "packages": 2295,
-      "active": 1590,
-      "dormant": 504,
-      "dead": 201,
+      "packages": 2508,
+      "active": 1991,
+      "dormant": 358,
+      "dead": 158,
+      "unknown": 1
+    },
+    "cargo": {
+      "packages": 914,
+      "active": 774,
+      "dormant": 86,
+      "dead": 54,
+      "unknown": 0
+    },
+    "packagist": {
+      "packages": 706,
+      "active": 620,
+      "dormant": 66,
+      "dead": 20,
       "unknown": 0
     },
     "rubygems": {
-      "packages": 974,
-      "active": 727,
-      "dormant": 166,
+      "packages": 1009,
+      "active": 775,
+      "dormant": 153,
       "dead": 81,
       "unknown": 0
     },
     "pypi": {
-      "packages": 522,
-      "active": 445,
-      "dormant": 48,
-      "dead": 29,
+      "packages": 453,
+      "active": 417,
+      "dormant": 24,
+      "dead": 12,
       "unknown": 0
     }
   },
   "top": [
     {
-      "ecosystem": "cargo",
-      "name": "failure",
-      "status": "dead",
-      "priority": 150.2,
-      "downloadsLastMonth": null,
-      "dependentRepos": 14385,
-      "unpatched": [
-        "GHSA-jq66-xh47-j9f3",
-        "GHSA-r98r-j25q-rmpr"
-      ]
-    },
-    {
       "ecosystem": "go",
       "name": "github.com/dgrijalva/jwt-go",
       "status": "dead",
-      "priority": 118.8,
+      "priority": 120.1,
       "downloadsLastMonth": null,
-      "dependentRepos": 98905,
+      "dependentRepos": 167722,
       "unpatched": [
         "GHSA-w73w-5m7g-f7qc"
       ]
@@ -88,61 +76,20 @@
       "ecosystem": "go",
       "name": "github.com/jackc/pgproto3/v2",
       "status": "dead",
-      "priority": 109.3,
+      "priority": 110.5,
       "downloadsLastMonth": null,
-      "dependentRepos": 18200,
+      "dependentRepos": 40131,
       "unpatched": [
         "GHSA-jqcq-xjh3-6g23"
-      ]
-    },
-    {
-      "ecosystem": "packagist",
-      "name": "phpoffice/phpexcel",
-      "status": "dead",
-      "priority": 102.2,
-      "downloadsLastMonth": null,
-      "dependentRepos": 7228,
-      "unpatched": [
-        "GHSA-r57h-547h-w24f",
-        "GHSA-79xx-vf93-p7cx",
-        "GHSA-q9jv-mm3r-j47r",
-        "GHSA-hwcp-2h35-p66w",
-        "GHSA-wv23-996v-q229",
-        "GHSA-j2xg-cjcx-4677",
-        "GHSA-c6fv-7vh8-2rhr",
-        "GHSA-jmpx-686v-c3wx",
-        "GHSA-x88g-h956-m5xg",
-        "GHSA-7cc9-j4mv-vcjp",
-        "GHSA-jw4x-v69f-hh5w",
-        "GHSA-6hwr-6v2f-3m88",
-        "GHSA-r8w8-74ww-j4wh",
-        "GHSA-w9xv-qf98-ccq4",
-        "GHSA-5gpr-w2p5-6m37",
-        "GHSA-v66g-p9x6-v98p",
-        "GHSA-ghg6-32f9-2jp7",
-        "GHSA-wgmf-q9vr-vww6",
-        "GHSA-4mqv-gcr3-pff9",
-        "GHSA-vvwv-h69m-wg6f"
-      ]
-    },
-    {
-      "ecosystem": "npm",
-      "name": "ip",
-      "status": "dormant",
-      "priority": 90.8,
-      "downloadsLastMonth": 37214199,
-      "dependentRepos": 2948597,
-      "unpatched": [
-        "GHSA-2p57-rm9w-gvfp"
       ]
     },
     {
       "ecosystem": "npm",
       "name": "extract-zip",
       "status": "dormant",
-      "priority": 80.8,
-      "downloadsLastMonth": 115905149,
-      "dependentRepos": 447828,
+      "priority": 85,
+      "downloadsLastMonth": 113305842,
+      "dependentRepos": 1032534,
       "unpatched": [
         "GHSA-7pqw-9j4j-h8q3",
         "GHSA-jmr9-qjv8-65gv"
@@ -152,183 +99,245 @@
       "ecosystem": "go",
       "name": "gopkg.in/square/go-jose.v2",
       "status": "dead",
-      "priority": 63.5,
+      "priority": 64.2,
       "downloadsLastMonth": null,
-      "dependentRepos": 40168,
+      "dependentRepos": 65960,
       "unpatched": [
         "GHSA-c5q2-7r4c-mv6g"
       ]
     },
     {
       "ecosystem": "npm",
-      "name": "fs.realpath",
+      "name": "once",
       "status": "dead",
-      "priority": 20.4,
-      "downloadsLastMonth": 569899668,
-      "dependentRepos": 5532257,
+      "priority": 21.9,
+      "downloadsLastMonth": 1098594156,
+      "dependentRepos": 18206314,
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "json-schema-traverse",
+      "status": "dead",
+      "priority": 21.9,
+      "downloadsLastMonth": 2106803885,
+      "dependentRepos": 17866539,
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "path-parse",
+      "status": "dead",
+      "priority": 21.8,
+      "downloadsLastMonth": 855864763,
+      "dependentRepos": 18141692,
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "normalize-path",
+      "status": "dead",
+      "priority": 21.8,
+      "downloadsLastMonth": 860348193,
+      "dependentRepos": 17985003,
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "imurmurhash",
+      "status": "dead",
+      "priority": 21.8,
+      "downloadsLastMonth": 924039886,
+      "dependentRepos": 17756618,
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "util-deprecate",
+      "status": "dead",
+      "priority": 21.8,
+      "downloadsLastMonth": 1013642035,
+      "dependentRepos": 17563052,
       "unpatched": []
     },
     {
       "ecosystem": "npm",
       "name": "uri-js",
       "status": "dead",
-      "priority": 20.3,
-      "downloadsLastMonth": 889793796,
-      "dependentRepos": 4745435,
+      "priority": 21.8,
+      "downloadsLastMonth": 913330949,
+      "dependentRepos": 17022693,
       "unpatched": []
     },
     {
       "ecosystem": "npm",
-      "name": "utils-merge",
+      "name": "signal-exit",
       "status": "dead",
-      "priority": 20.2,
-      "downloadsLastMonth": 394891762,
-      "dependentRepos": 4948638,
+      "priority": 21.8,
+      "downloadsLastMonth": 1847137242,
+      "dependentRepos": 16904008,
       "unpatched": []
     },
     {
       "ecosystem": "npm",
-      "name": "toidentifier",
+      "name": "path-is-absolute",
       "status": "dead",
-      "priority": 20.2,
-      "downloadsLastMonth": 864290540,
-      "dependentRepos": 4368444,
+      "priority": 21.7,
+      "downloadsLastMonth": 573662903,
+      "dependentRepos": 16779044,
       "unpatched": []
     },
     {
       "ecosystem": "npm",
-      "name": "destroy",
+      "name": "fs.realpath",
       "status": "dead",
-      "priority": 20.1,
-      "downloadsLastMonth": 454120097,
-      "dependentRepos": 4522290,
+      "priority": 21.7,
+      "downloadsLastMonth": 561428068,
+      "dependentRepos": 16749472,
       "unpatched": []
     },
     {
       "ecosystem": "npm",
-      "name": "regenerator-runtime",
+      "name": "escape-html",
       "status": "dead",
-      "priority": 20.1,
-      "downloadsLastMonth": 395196479,
-      "dependentRepos": 4404245,
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "loose-envify",
-      "status": "dead",
-      "priority": 19.9,
-      "downloadsLastMonth": 691781131,
-      "dependentRepos": 3548702,
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "css-loader",
-      "status": "dead",
-      "priority": 19.9,
-      "downloadsLastMonth": 152369916,
-      "dependentRepos": 2855781,
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "for-in",
-      "status": "dead",
-      "priority": 19.8,
-      "downloadsLastMonth": 80140885,
-      "dependentRepos": 3955204,
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "extglob",
-      "status": "dead",
-      "priority": 19.8,
-      "downloadsLastMonth": 50074991,
-      "dependentRepos": 3940381,
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "static-extend",
-      "status": "dead",
-      "priority": 19.8,
-      "downloadsLastMonth": 41640599,
-      "dependentRepos": 3781103,
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "cssesc",
-      "status": "dead",
-      "priority": 19.7,
-      "downloadsLastMonth": 449806682,
-      "dependentRepos": 3326249,
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "ansi-colors",
-      "status": "dead",
-      "priority": 19.7,
-      "downloadsLastMonth": 387879440,
-      "dependentRepos": 3150703,
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "file-loader",
-      "status": "dead",
-      "priority": 19.7,
-      "downloadsLastMonth": 54528046,
-      "dependentRepos": 2867787,
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "style-loader",
-      "status": "dead",
-      "priority": 19.7,
-      "downloadsLastMonth": 116251964,
-      "dependentRepos": 2565362,
+      "priority": 21.7,
+      "downloadsLastMonth": 867390791,
+      "dependentRepos": 15707850,
       "unpatched": []
     },
     {
       "ecosystem": "npm",
       "name": "escalade",
       "status": "dead",
-      "priority": 19.7,
+      "priority": 21.7,
       "downloadsLastMonth": 1270429561,
-      "dependentRepos": 2368706,
+      "dependentRepos": 15257003,
       "unpatched": []
     },
     {
       "ecosystem": "npm",
-      "name": "prop-types",
+      "name": "ee-first",
       "status": "dead",
-      "priority": 19.7,
-      "downloadsLastMonth": 581136054,
-      "dependentRepos": 2311807,
+      "priority": 21.6,
+      "downloadsLastMonth": 810366958,
+      "dependentRepos": 15607271,
       "unpatched": []
     },
     {
       "ecosystem": "npm",
-      "name": "detect-libc",
+      "name": "levn",
       "status": "dead",
-      "priority": 19.7,
-      "downloadsLastMonth": 1462134176,
-      "dependentRepos": 2309281,
+      "priority": 21.6,
+      "downloadsLastMonth": 885056102,
+      "dependentRepos": 14633512,
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "type-check",
+      "status": "dead",
+      "priority": 21.6,
+      "downloadsLastMonth": 851800873,
+      "dependentRepos": 14633055,
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "loose-envify",
+      "status": "dead",
+      "priority": 21.6,
+      "downloadsLastMonth": 706721102,
+      "dependentRepos": 14495883,
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "toidentifier",
+      "status": "dead",
+      "priority": 21.6,
+      "downloadsLastMonth": 876924750,
+      "dependentRepos": 14379463,
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "destroy",
+      "status": "dead",
+      "priority": 21.5,
+      "downloadsLastMonth": 460928694,
+      "dependentRepos": 14593019,
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "utils-merge",
+      "status": "dead",
+      "priority": 21.5,
+      "downloadsLastMonth": 418661240,
+      "dependentRepos": 14479343,
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "combined-stream",
+      "status": "dead",
+      "priority": 21.4,
+      "downloadsLastMonth": 797160779,
+      "dependentRepos": 13255251,
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "delayed-stream",
+      "status": "dead",
+      "priority": 21.4,
+      "downloadsLastMonth": 798109902,
+      "dependentRepos": 13255127,
       "unpatched": []
     }
   ],
   "fundable": [
     {
       "ecosystem": "npm",
-      "name": "fs.realpath",
-      "status": "dead",
-      "dependentRepos": 5532257,
-      "downloadsLastMonth": 569899668,
+      "name": "function-bind",
+      "status": "dormant",
+      "dependentRepos": 20808949,
+      "downloadsLastMonth": 1398729687,
+      "funding": [
+        "https://github.com/sponsors/ljharb",
+        "https://tidelift.com/funding/github/npm/function-bind"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "color-convert",
+      "status": "dormant",
+      "dependentRepos": 20707989,
+      "downloadsLastMonth": 2012236427,
+      "funding": [
+        "https://github.com/sponsors/Qix-"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "is-extglob",
+      "status": "dormant",
+      "dependentRepos": 20669290,
+      "downloadsLastMonth": 1114434535,
+      "funding": [
+        "https://github.com/sponsors/jonschlinkert",
+        "https://tidelift.com/funding/github/npm/is-extglob"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "inherits",
+      "status": "dormant",
+      "dependentRepos": 20320473,
+      "downloadsLastMonth": 1386130415,
       "funding": [
         "https://github.com/sponsors/isaacs"
       ],
@@ -338,9 +347,32 @@
       "ecosystem": "npm",
       "name": "fill-range",
       "status": "dormant",
-      "dependentRepos": 5461792,
-      "downloadsLastMonth": 986921627,
+      "dependentRepos": 19628487,
+      "downloadsLastMonth": 987063192,
       "funding": [
+        "https://github.com/sponsors/jonschlinkert"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "is-number",
+      "status": "dormant",
+      "dependentRepos": 19625447,
+      "downloadsLastMonth": 972724844,
+      "funding": [
+        "https://github.com/sponsors/jonschlinkert"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "braces",
+      "status": "dormant",
+      "dependentRepos": 19620481,
+      "downloadsLastMonth": 994366729,
+      "funding": [
+        "https://github.com/sponsors/doowb",
         "https://github.com/sponsors/jonschlinkert"
       ],
       "unpatched": []
@@ -349,7 +381,7 @@
       "ecosystem": "npm",
       "name": "to-regex-range",
       "status": "dormant",
-      "dependentRepos": 5300496,
+      "dependentRepos": 19282397,
       "downloadsLastMonth": 957364453,
       "funding": [
         "https://github.com/sponsors/doowb",
@@ -359,24 +391,94 @@
     },
     {
       "ecosystem": "npm",
-      "name": "setprototypeof",
+      "name": "punycode",
       "status": "dormant",
-      "dependentRepos": 5068682,
-      "downloadsLastMonth": 919918465,
+      "dependentRepos": 19198946,
+      "downloadsLastMonth": 1343284069,
       "funding": [
-        "https://github.com/sponsors/wesleytodd"
+        "https://github.com/sponsors/mathiasbynens"
       ],
       "unpatched": []
     },
     {
       "ecosystem": "npm",
-      "name": "fast-deep-equal",
+      "name": "yallist",
       "status": "dormant",
-      "dependentRepos": 4968905,
-      "downloadsLastMonth": 1372078841,
+      "dependentRepos": 18890559,
+      "downloadsLastMonth": 1890435252,
+      "funding": [
+        "https://github.com/sponsors/isaacs"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "safe-buffer",
+      "status": "dormant",
+      "dependentRepos": 18252172,
+      "downloadsLastMonth": 2026693818,
+      "funding": [
+        "https://github.com/sponsors/feross",
+        "https://www.patreon.com/feross",
+        "https://feross.org/support",
+        "https://tidelift.com/funding/github/npm/safe-buffer"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "once",
+      "status": "dead",
+      "dependentRepos": 18206314,
+      "downloadsLastMonth": 1098594156,
+      "funding": [
+        "https://github.com/sponsors/isaacs"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "wrappy",
+      "status": "dormant",
+      "dependentRepos": 18199671,
+      "downloadsLastMonth": 1059997006,
+      "funding": [
+        "https://github.com/sponsors/isaacs"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "normalize-path",
+      "status": "dead",
+      "dependentRepos": 17985003,
+      "downloadsLastMonth": 860348193,
+      "funding": [
+        "https://github.com/sponsors/jonschlinkert"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "json-schema-traverse",
+      "status": "dead",
+      "dependentRepos": 17866539,
+      "downloadsLastMonth": 2106803885,
       "funding": [
         "https://github.com/sponsors/epoberezkin",
-        "https://tidelift.com/funding/github/npm/fast-deep-equal"
+        "https://tidelift.com/funding/github/npm/json-schema-traverse"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "anymatch",
+      "status": "dormant",
+      "dependentRepos": 17784870,
+      "downloadsLastMonth": 640242159,
+      "funding": [
+        "https://github.com/sponsors/doowb",
+        "https://github.com/sponsors/jonschlinkert"
       ],
       "unpatched": []
     },
@@ -384,8 +486,8 @@
       "ecosystem": "npm",
       "name": "fast-json-stable-stringify",
       "status": "dormant",
-      "dependentRepos": 4957551,
-      "downloadsLastMonth": 933962935,
+      "dependentRepos": 17672039,
+      "downloadsLastMonth": 949014960,
       "funding": [
         "https://github.com/sponsors/epoberezkin",
         "https://tidelift.com/funding/github/npm/fast-json-stable-stringify"
@@ -394,23 +496,49 @@
     },
     {
       "ecosystem": "npm",
-      "name": "utils-merge",
-      "status": "dead",
-      "dependentRepos": 4948638,
-      "downloadsLastMonth": 394891762,
+      "name": "micromatch",
+      "status": "dormant",
+      "dependentRepos": 17628654,
+      "downloadsLastMonth": 928766909,
       "funding": [
-        "https://github.com/sponsors/jaredhanson"
+        "https://github.com/sponsors/doowb",
+        "https://github.com/sponsors/jonschlinkert"
       ],
       "unpatched": []
     },
     {
       "ecosystem": "npm",
-      "name": "jsesc",
-      "status": "dormant",
-      "dependentRepos": 4543338,
-      "downloadsLastMonth": 1098129621,
+      "name": "signal-exit",
+      "status": "dead",
+      "dependentRepos": 16904008,
+      "downloadsLastMonth": 1847137242,
       "funding": [
-        "https://github.com/sponsors/mathiasbynens"
+        "https://github.com/sponsors/isaacs",
+        "https://github.com/sponsors/tapjs"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "path-is-absolute",
+      "status": "dead",
+      "dependentRepos": 16779044,
+      "downloadsLastMonth": 573662903,
+      "funding": [
+        "https://github.com/sponsors/sindresorhus",
+        "https://opencollective.com/sindresorhus",
+        "https://sindresorhus.com/donate"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "fs.realpath",
+      "status": "dead",
+      "dependentRepos": 16749472,
+      "downloadsLastMonth": 561428068,
+      "funding": [
+        "https://github.com/sponsors/isaacs"
       ],
       "unpatched": []
     },
@@ -418,8 +546,8 @@
       "ecosystem": "npm",
       "name": "convert-source-map",
       "status": "dormant",
-      "dependentRepos": 4241143,
-      "downloadsLastMonth": 1356846827,
+      "dependentRepos": 16278224,
+      "downloadsLastMonth": 1379221659,
       "funding": [
         "https://github.com/sponsors/thlorenz",
         "paypal.me/thlorenz/25"
@@ -428,10 +556,77 @@
     },
     {
       "ecosystem": "npm",
+      "name": "jsesc",
+      "status": "dormant",
+      "dependentRepos": 15920557,
+      "downloadsLastMonth": 1117022607,
+      "funding": [
+        "https://github.com/sponsors/mathiasbynens"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "setprototypeof",
+      "status": "dormant",
+      "dependentRepos": 15779321,
+      "downloadsLastMonth": 927727208,
+      "funding": [
+        "https://github.com/sponsors/wesleytodd"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "escalade",
+      "status": "dead",
+      "dependentRepos": 15257003,
+      "downloadsLastMonth": 1270429561,
+      "funding": [
+        "https://github.com/sponsors/lukeed"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "deep-is",
+      "status": "dormant",
+      "dependentRepos": 14656923,
+      "downloadsLastMonth": 842763567,
+      "funding": [
+        "https://github.com/sponsors/thlorenz"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "mkdirp",
+      "status": "dormant",
+      "dependentRepos": 14647100,
+      "downloadsLastMonth": 692934839,
+      "funding": [
+        "https://github.com/sponsors/isaacs",
+        "https://github.com/sponsors/substack"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
+      "name": "utils-merge",
+      "status": "dead",
+      "dependentRepos": 14479343,
+      "downloadsLastMonth": 418661240,
+      "funding": [
+        "https://github.com/sponsors/jaredhanson"
+      ],
+      "unpatched": []
+    },
+    {
+      "ecosystem": "npm",
       "name": "cookie-signature",
       "status": "dormant",
-      "dependentRepos": 4104495,
-      "downloadsLastMonth": 923205914,
+      "dependentRepos": 14242998,
+      "downloadsLastMonth": 927271269,
       "funding": [
         "https://github.com/sponsors/tj"
       ],
@@ -439,224 +634,12 @@
     },
     {
       "ecosystem": "npm",
-      "name": "array-flatten",
+      "name": "is-arrayish",
       "status": "dormant",
-      "dependentRepos": 4097259,
-      "downloadsLastMonth": 328388243,
+      "dependentRepos": 13948296,
+      "downloadsLastMonth": 734103822,
       "funding": [
-        "https://github.com/sponsors/blakeembrey"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "repeat-string",
-      "status": "dormant",
-      "dependentRepos": 4068394,
-      "downloadsLastMonth": 101628323,
-      "funding": [
-        "https://github.com/sponsors/jonschlinkert"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "for-in",
-      "status": "dead",
-      "dependentRepos": 3955204,
-      "downloadsLastMonth": 80140885,
-      "funding": [
-        "https://github.com/sponsors/jonschlinkert"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "repeat-element",
-      "status": "dormant",
-      "dependentRepos": 3941861,
-      "downloadsLastMonth": 40605066,
-      "funding": [
-        "https://github.com/sponsors/jonschlinkert"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "chownr",
-      "status": "dormant",
-      "dependentRepos": 3832022,
-      "downloadsLastMonth": 632250523,
-      "funding": [
-        "https://github.com/sponsors/isaacs"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "set-value",
-      "status": "dormant",
-      "dependentRepos": 3784516,
-      "downloadsLastMonth": 78529807,
-      "funding": [
-        "https://github.com/sponsors/jonschlinkert",
-        "https://github.com/sponsors/doowb"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "to-object-path",
-      "status": "dormant",
-      "dependentRepos": 3784348,
-      "downloadsLastMonth": 43860559,
-      "funding": [
-        "https://github.com/sponsors/jonschlinkert"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "split-string",
-      "status": "dormant",
-      "dependentRepos": 3781840,
-      "downloadsLastMonth": 60135828,
-      "funding": [
-        "https://github.com/sponsors/jonschlinkert"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "has-values",
-      "status": "dormant",
-      "dependentRepos": 3781356,
-      "downloadsLastMonth": 87491010,
-      "funding": [
-        "https://github.com/sponsors/jonschlinkert"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "union-value",
-      "status": "dormant",
-      "dependentRepos": 3781195,
-      "downloadsLastMonth": 52987460,
-      "funding": [
-        "https://github.com/sponsors/jonschlinkert"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "static-extend",
-      "status": "dead",
-      "dependentRepos": 3781103,
-      "downloadsLastMonth": 41640599,
-      "funding": [
-        "https://github.com/sponsors/jonschlinkert"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "has-value",
-      "status": "dormant",
-      "dependentRepos": 3780978,
-      "downloadsLastMonth": 85571577,
-      "funding": [
-        "https://github.com/sponsors/jonschlinkert"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "unset-value",
-      "status": "dormant",
-      "dependentRepos": 3780809,
-      "downloadsLastMonth": 43010612,
-      "funding": [
-        "https://github.com/sponsors/jonschlinkert"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "to-regex",
-      "status": "dormant",
-      "dependentRepos": 3780644,
-      "downloadsLastMonth": 41888837,
-      "funding": [
-        "https://github.com/sponsors/jonschlinkert"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "use",
-      "status": "dormant",
-      "dependentRepos": 3780112,
-      "downloadsLastMonth": 40975929,
-      "funding": [
-        "https://github.com/sponsors/jonschlinkert"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "fragment-cache",
-      "status": "dormant",
-      "dependentRepos": 3779677,
-      "downloadsLastMonth": 41231260,
-      "funding": [
-        "https://github.com/sponsors/jonschlinkert"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "which-module",
-      "status": "dormant",
-      "dependentRepos": 3468922,
-      "downloadsLastMonth": 294331112,
-      "funding": [
-        "https://github.com/sponsors/nexdrew"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "unicode-match-property-value-ecmascript",
-      "status": "dormant",
-      "dependentRepos": 3422854,
-      "downloadsLastMonth": 288172143,
-      "funding": [
-        "https://github.com/sponsors/mathiasbynens"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "unicode-match-property-ecmascript",
-      "status": "dormant",
-      "dependentRepos": 3422853,
-      "downloadsLastMonth": 274771901,
-      "funding": [
-        "https://github.com/sponsors/mathiasbynens"
-      ],
-      "unpatched": []
-    },
-    {
-      "ecosystem": "npm",
-      "name": "code-point-at",
-      "status": "dead",
-      "dependentRepos": 3327025,
-      "downloadsLastMonth": 43259767,
-      "funding": [
-        "https://github.com/sponsors/sindresorhus",
-        "https://opencollective.com/sindresorhus",
-        "https://sindresorhus.com/donate"
+        "https://github.com/sponsors/Qix-"
       ],
       "unpatched": []
     }

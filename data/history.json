@@ -1,5 +1,270 @@
 [
  {
+  "date": "2026-12-28T11:40:26.062Z",
+  "since": "2026-12-21T10:43:22.879Z",
+  "newlyUnmaintained": [
+   {
+    "ecosystem": "packagist",
+    "name": "fruitcake/php-cors",
+    "status": "dormant",
+    "dependentRepos": 658500,
+    "downloadsLastMonth": null,
+    "from": "active",
+    "reasons": [
+     "no release for 13 months",
+     "no push for 12 months"
+    ]
+   },
+   {
+    "ecosystem": "rubygems",
+    "name": "http_parser.rb",
+    "status": "dormant",
+    "dependentRepos": 543445,
+    "downloadsLastMonth": null,
+    "from": "active",
+    "reasons": [
+     "no release for 12 months",
+     "no push for 12 months"
+    ]
+   },
+   {
+    "ecosystem": "go",
+    "name": "golang.org/x/mobile",
+    "status": "dormant",
+    "dependentRepos": 196105,
+    "downloadsLastMonth": null,
+    "from": "active",
+    "reasons": [
+     "no release for 11.0 years"
+    ]
+   },
+   {
+    "ecosystem": "rubygems",
+    "name": "ruby_parser",
+    "status": "dormant",
+    "dependentRepos": 36323,
+    "downloadsLastMonth": null,
+    "from": "active",
+    "reasons": [
+     "no release for 12 months",
+     "no push for 12 months"
+    ]
+   },
+   {
+    "ecosystem": "packagist",
+    "name": "evenement/evenement",
+    "status": "dormant",
+    "dependentRepos": 31454,
+    "downloadsLastMonth": null,
+    "from": "active",
+    "reasons": [
+     "no release for 3.4 years",
+     "no push for 12 months"
+    ]
+   },
+   {
+    "ecosystem": "rubygems",
+    "name": "faraday-multipart",
+    "status": "dormant",
+    "dependentRepos": 28326,
+    "downloadsLastMonth": null,
+    "from": "active",
+    "reasons": [
+     "no release for 12 months",
+     "no push for 12 months"
+    ]
+   },
+   {
+    "ecosystem": "cargo",
+    "name": "rmp",
+    "status": "dormant",
+    "dependentRepos": 12952,
+    "downloadsLastMonth": null,
+    "from": "active",
+    "reasons": [
+     "no release for 12 months",
+     "no push for 12 months"
+    ]
+   },
+   {
+    "ecosystem": "cargo",
+    "name": "rmp-serde",
+    "status": "dormant",
+    "dependentRepos": 12656,
+    "downloadsLastMonth": null,
+    "from": "active",
+    "reasons": [
+     "no release for 12 months",
+     "no push for 12 months"
+    ]
+   }
+  ],
+  "recovered": [
+   {
+    "ecosystem": "npm",
+    "name": "fast-deep-equal",
+    "status": "active",
+    "dependentRepos": 18196422,
+    "downloadsLastMonth": 1378321454,
+    "from": "dormant"
+   },
+   {
+    "ecosystem": "npm",
+    "name": "ajv-keywords",
+    "status": "active",
+    "dependentRepos": 10047941,
+    "downloadsLastMonth": 476254928,
+    "from": "dead"
+   },
+   {
+    "ecosystem": "npm",
+    "name": "pg-types",
+    "status": "active",
+    "dependentRepos": 888585,
+    "downloadsLastMonth": 517750894,
+    "from": "dead"
+   },
+   {
+    "ecosystem": "npm",
+    "name": "postgres-array",
+    "status": "active",
+    "dependentRepos": 886700,
+    "downloadsLastMonth": 574715505,
+    "from": "dead"
+   },
+   {
+    "ecosystem": "pypi",
+    "name": "jinja2",
+    "status": "active",
+    "dependentRepos": 540301,
+    "downloadsLastMonth": 698758363,
+    "from": "dormant"
+   },
+   {
+    "ecosystem": "cargo",
+    "name": "hermit-abi",
+    "status": "active",
+    "dependentRepos": 313848,
+    "downloadsLastMonth": null,
+    "from": "dead"
+   },
+   {
+    "ecosystem": "rubygems",
+    "name": "unf",
+    "status": "active",
+    "dependentRepos": 279082,
+    "downloadsLastMonth": null,
+    "from": "dormant"
+   },
+   {
+    "ecosystem": "rubygems",
+    "name": "unf_ext",
+    "status": "active",
+    "dependentRepos": 278343,
+    "downloadsLastMonth": null,
+    "from": "dormant"
+   },
+   {
+    "ecosystem": "go",
+    "name": "github.com/dgryski/go-sip13",
+    "status": "active",
+    "dependentRepos": 93522,
+    "downloadsLastMonth": null,
+    "from": "dormant"
+   },
+   {
+    "ecosystem": "go",
+    "name": "github.com/tidwall/match",
+    "status": "active",
+    "dependentRepos": 39687,
+    "downloadsLastMonth": null,
+    "from": "dormant"
+   },
+   {
+    "ecosystem": "packagist",
+    "name": "php-http/multipart-stream-builder",
+    "status": "active",
+    "dependentRepos": 6554,
+    "downloadsLastMonth": null,
+    "from": "dormant"
+   },
+   {
+    "ecosystem": "packagist",
+    "name": "php-http/curl-client",
+    "status": "active",
+    "dependentRepos": 2676,
+    "downloadsLastMonth": null,
+    "from": "dormant"
+   }
+  ],
+  "newUnfixed": [
+   {
+    "ecosystem": "pypi",
+    "name": "pillow",
+    "status": "active",
+    "dependentRepos": 738255,
+    "downloadsLastMonth": 742367068,
+    "advisories": [
+     {
+      "id": "GHSA-rr9w-vmjp-9cg9",
+      "severity": "MODERATE",
+      "title": "Pillow: ImageMath integer division and modulo can trigger a hardware exception"
+     }
+    ]
+   },
+   {
+    "ecosystem": "go",
+    "name": "github.com/grpc-ecosystem/grpc-gateway",
+    "status": "active",
+    "dependentRepos": 183701,
+    "downloadsLastMonth": null,
+    "advisories": [
+     {
+      "id": "GHSA-6gx8-r37x-4vw8",
+      "severity": "CRITICAL",
+      "title": "grpc-gateway: HTTP method override can bypass upstream method-based access controls"
+     }
+    ]
+   },
+   {
+    "ecosystem": "pypi",
+    "name": "orjson",
+    "status": "active",
+    "dependentRepos": 155398,
+    "downloadsLastMonth": 210040300,
+    "advisories": [
+     {
+      "id": "GHSA-gxwc-9pfr-x84p",
+      "severity": "HIGH",
+      "title": "orjson: Heap buffer overflow in orjson.dumps() when serializing strings followed by numbers"
+     },
+     {
+      "id": "GHSA-xx49-6mph-j9xm",
+      "severity": "MODERATE",
+      "title": "orjson: Use-after-free in orjson.loads() when decoding a released memoryview"
+     },
+     {
+      "id": "GHSA-8w9h-qcf8-jg86",
+      "severity": "HIGH",
+      "title": "orjson can reuse the wrong JSON object key after a hash collision"
+     },
+     {
+      "id": "GHSA-x24x-6cph-g679",
+      "severity": "CRITICAL",
+      "title": "orjson: compact serializer can write past the output buffer when closing nested arrays"
+     }
+    ]
+   }
+  ],
+  "resolvedUnfixed": [],
+  "counts": {
+   "newlyUnmaintained": 8,
+   "recovered": 12,
+   "newUnfixed": 3,
+   "resolvedUnfixed": 0
+  }
+ },
+ {
   "date": "2026-12-21T10:43:22.879Z",
   "since": "2026-12-14T19:27:04.003Z",
   "newlyUnmaintained": [

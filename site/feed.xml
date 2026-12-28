@@ -5,8 +5,15 @@
   <subtitle>Critical open source packages that became unmaintained, or gained security advisories no release fixes.</subtitle>
   <link href="https://foster-oss.github.io/foster/"/>
   <link rel="self" href="https://foster-oss.github.io/foster/feed.xml"/>
-  <updated>2026-12-21T10:43:22.879Z</updated>
+  <updated>2026-12-28T11:40:26.062Z</updated>
   <author><name>Foster</name></author>
+  <entry>
+    <id>https://foster-oss.github.io/foster/#2026-12-28</id>
+    <title>Orphan Index 2026-12-28: 8 newly unmaintained, 3 with new unfixed advisories, 12 maintained again</title>
+    <updated>2026-12-28T11:40:26.062Z</updated>
+    <link href="https://foster-oss.github.io/foster/"/>
+    <content type="html">&lt;h3&gt;New advisories that no release fixes&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;pypi &lt;b&gt;pillow&lt;/b&gt; (738K dependent repos): GHSA-rr9w-vmjp-9cg9 (MODERATE)&lt;/li&gt;&lt;li&gt;go &lt;b&gt;github.com/grpc-ecosystem/grpc-gateway&lt;/b&gt; (184K dependent repos): GHSA-6gx8-r37x-4vw8 (CRITICAL)&lt;/li&gt;&lt;li&gt;pypi &lt;b&gt;orjson&lt;/b&gt; (155K dependent repos): GHSA-gxwc-9pfr-x84p (HIGH), GHSA-xx49-6mph-j9xm (MODERATE), GHSA-8w9h-qcf8-jg86 (HIGH), GHSA-x24x-6cph-g679 (CRITICAL)&lt;/li&gt;&lt;/ul&gt;&lt;h3&gt;Newly unmaintained&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;packagist &lt;b&gt;fruitcake/php-cors&lt;/b&gt; (659K dependent repos) → dormant&lt;/li&gt;&lt;li&gt;rubygems &lt;b&gt;http_parser.rb&lt;/b&gt; (543K dependent repos) → dormant&lt;/li&gt;&lt;li&gt;go &lt;b&gt;golang.org/x/mobile&lt;/b&gt; (196K dependent repos) → dormant&lt;/li&gt;&lt;li&gt;rubygems &lt;b&gt;ruby_parser&lt;/b&gt; (36K dependent repos) → dormant&lt;/li&gt;&lt;li&gt;packagist &lt;b&gt;evenement/evenement&lt;/b&gt; (31K dependent repos) → dormant&lt;/li&gt;&lt;li&gt;rubygems &lt;b&gt;faraday-multipart&lt;/b&gt; (28K dependent repos) → dormant&lt;/li&gt;&lt;li&gt;cargo &lt;b&gt;rmp&lt;/b&gt; (13K dependent repos) → dormant&lt;/li&gt;&lt;li&gt;cargo &lt;b&gt;rmp-serde&lt;/b&gt; (13K dependent repos) → dormant&lt;/li&gt;&lt;/ul&gt;&lt;h3&gt;Maintained again&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;npm &lt;b&gt;fast-deep-equal&lt;/b&gt; (18M dependent repos)&lt;/li&gt;&lt;li&gt;npm &lt;b&gt;ajv-keywords&lt;/b&gt; (10M dependent repos)&lt;/li&gt;&lt;li&gt;npm &lt;b&gt;pg-types&lt;/b&gt; (889K dependent repos)&lt;/li&gt;&lt;li&gt;npm &lt;b&gt;postgres-array&lt;/b&gt; (887K dependent repos)&lt;/li&gt;&lt;li&gt;pypi &lt;b&gt;jinja2&lt;/b&gt; (540K dependent repos)&lt;/li&gt;&lt;li&gt;cargo &lt;b&gt;hermit-abi&lt;/b&gt; (314K dependent repos)&lt;/li&gt;&lt;li&gt;rubygems &lt;b&gt;unf&lt;/b&gt; (279K dependent repos)&lt;/li&gt;&lt;li&gt;rubygems &lt;b&gt;unf_ext&lt;/b&gt; (278K dependent repos)&lt;/li&gt;&lt;li&gt;go &lt;b&gt;github.com/dgryski/go-sip13&lt;/b&gt; (94K dependent repos)&lt;/li&gt;&lt;li&gt;go &lt;b&gt;github.com/tidwall/match&lt;/b&gt; (40K dependent repos)&lt;/li&gt;&lt;li&gt;packagist &lt;b&gt;php-http/multipart-stream-builder&lt;/b&gt; (6.6K dependent repos)&lt;/li&gt;&lt;li&gt;packagist &lt;b&gt;php-http/curl-client&lt;/b&gt; (2.7K dependent repos)&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
   <entry>
     <id>https://foster-oss.github.io/foster/#2026-12-21</id>
     <title>Orphan Index 2026-12-21: 10 newly unmaintained, 0 with new unfixed advisories, 14 maintained again</title>
