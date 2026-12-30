@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
 **`scan` and `check` cover Java (Maven)** (#5).
 - `scan` reads `gradle.lockfile` (also the `buildscript-` and `settings-` ones), and Maven packages in an SBOM, which
@@ -9,8 +9,9 @@
 - `foster-oss check org.apache.logging.log4j:log4j-core@2.14.1 --ecosystem maven` (`group:artifact:version` works too).
 - "Fixed in" is a release that is on Maven Central and that none of the advisories covers (for a package that is not
   there, such as `androidx.*`, it is the version the advisory names). Where there is a choice, it is one without
-  vulnerabilities of its own: `fastjson` 1.2.24 goes to 1.2.84, not to 1.2.48. Java advisories often name one that only came out under another name: `log4j:log4j` "2.0", `bcprov-jdk15on` "1.78". Those are reported
-  as having no fix, with the package's successor.
+  vulnerabilities of its own: `fastjson` 1.2.24 goes to 1.2.84, not to 1.2.48. Java advisories often name one that
+  only came out under another name: `log4j:log4j` "2.0", `bcprov-jdk15on` "1.78". Those are reported as having no fix,
+  with the package's successor.
 - Versions are ordered the way Maven orders them (`1.0.Final` is `1.0`, `32.0.0-android` comes before `32.0.0-jre`).
 - The Orphan Index gains Maven Central's critical packages with its next weekly refresh.
 - `guard` does not check `mvn` or `gradle` commands.
