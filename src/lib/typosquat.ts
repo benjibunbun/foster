@@ -192,6 +192,17 @@ function typingSlip(name: string, target: string): boolean {
   return false;
 }
 
+/** Which characters a name has, as bits. One edit changes at most two of them, which rules out nearly every pair cheaply. */
+function characters(name: string): number {
+  let bits = 0;
+  for (let i = 0; i < name.length; i++) {
+    const c = name.charCodeAt(i);
+    bits |= 1 << (c >= 97 && c <= 122 ? c - 97 : 26 + (c % 6));
+  }
+  return bits;
+}
+const popularCharacters = new Map<string, number>();
+
 /**
  * The popular package `name` most likely imitates, or undefined. `ownRepos` is the requested
  * package's own dependent-repo count when known: a name used enough beside the popular one is not a squat.
@@ -210,9 +221,15 @@ export function lookAlike(ecosystem: Ecosystem, name: string, ownRepos?: number 
   const maxDist = k.length >= 8 ? 2 : 1;
   let best: LookAlike | undefined;
   let sibling: LookAlike | undefined;
+  const own = characters(k);
   for (const [candidate, repos] of list) {
-    if (repos < MIN_TARGET_REPOS) continue;
     if (Math.abs(candidate.length - k.length) > maxDist) continue;
+    if (repos < MIN_TARGET_REPOS) continue;
+    let theirs = popularCharacters.get(candidate);
+    if (theirs === undefined) popularCharacters.set(candidate, (theirs = characters(candidate)));
+    let differ = 0;
+    for (let x = own ^ theirs; x && differ <= 2 * maxDist; x &= x - 1) differ++;
+    if (differ > 2 * maxDist) continue;
     const dist = editDistance(k, candidate, maxDist);
     if (dist > maxDist) continue;
     // laravel/pail beside laravel/sail, symfony/polyfill-php85 beside -php80: only the vendor, scope or
