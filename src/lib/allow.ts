@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import type { Ecosystem } from "./types.js";
 
 /**
@@ -107,7 +107,7 @@ export function privateScopeRegistry(dir: string, name: string, env: NodeJS.Proc
   if (fromEnv) return found(fromEnv, false);
   const files: { file: string; fromProject: boolean }[] = [];
   for (let d = resolve(dir); ; d = dirname(d)) {
-    if (d !== resolve(home)) files.push({ file: join(d, ".npmrc"), fromProject: true });
+    if (relative(home, d)) files.push({ file: join(d, ".npmrc"), fromProject: true });
     if (dirname(d) === d) break;
   }
   files.push({ file: env.NPM_CONFIG_USERCONFIG || env.npm_config_userconfig || join(home, ".npmrc"), fromProject: false });
@@ -132,7 +132,7 @@ export function findAllowFile(dir: string, home = homedir()): string | null {
   let d = resolve(dir);
   for (;;) {
     const f = join(d, ".foster.json");
-    if (d !== resolve(home) && existsSync(f)) return f;
+    if (relative(home, d) && existsSync(f)) return f; // relative: "c:\\" and "C:\\" are the same drive
     const up = dirname(d);
     if (up === d) return null;
     d = up;

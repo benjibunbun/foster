@@ -3,7 +3,7 @@ import semver from "semver";
 import YAML from "yaml";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { checkPackage, type CheckResult } from "./check.js";
+import { checkPackage, newestIfRemoved, versionExists, type CheckResult } from "./check.js";
 import { mapLimit } from "./http.js";
 import { detectLockfiles, directCargoNames, directComposerNames, directPythonNames, readDependencies, type LockfileInfo } from "./lockfile.js";
 import { npmInstallRisk, resolveNpmVersion, type InstallRisk } from "./npmrisk.js";
@@ -1352,6 +1352,10 @@ export interface GuardProbes {
   lockfileMalware: (deps: Dependency[]) => Promise<LockedMalware[]>;
   /** Do two packages share a publisher (null when unknown)? Settles look-alikes shaped like family members. */
   samePublisher: (ecosystem: Ecosystem, a: string, b: string) => Promise<boolean | null>;
+  /** The registry's newest release when this version was removed from it, else null. */
+  newestIfRemoved: (ecosystem: Ecosystem, name: string, version: string) => Promise<string | null>;
+  /** Is this version still on the registry (null when unknown)? */
+  versionExists: (ecosystem: Ecosystem, name: string, version: string) => Promise<boolean | null>;
 }
 
 export interface GuardOptions extends Partial<GuardProbes> {
@@ -1369,7 +1373,20 @@ const LIVE_PROBES: GuardProbes = {
   resolveRange: (n, range, latest) => resolveNpmVersion(n, range, latest),
   lockfileMalware,
   samePublisher: (e, a, b) => samePublisher(e, a, b),
+  newestIfRemoved,
+  versionExists,
 };
+
+/** Reports that can still concern a range: not those about releases the registry has since removed. */
+async function stillInstallable(reports: MalwareReport[], ecosystem: Ecosystem, name: string, probe: GuardProbes): Promise<MalwareReport[]> {
+  const kept = await mapLimit(reports, 4, async (m) => {
+    // shortcut: at most 20 releases are looked up, raise it if a longer list causes a false question
+    if (m.wholePackage || !m.versions?.length || m.versions.length > 20) return true;
+    const there = await mapLimit(m.versions, 5, (v) => probe.versionExists(ecosystem, name, v).catch(() => null));
+    return there.some((x) => x !== false);
+  });
+  return reports.filter((_, i) => kept[i]);
+}
 
 /**
  * A look-alike shaped like a member of the popular package's family (aws-sdk-ecx next to aws-sdk-ecs)
@@ -1394,7 +1411,7 @@ function readManifest(dir: string): Record<string, unknown> | null {
 }
 
 /** Workspace patterns of a monorepo root: package.json "workspaces" (npm, yarn, bun) and pnpm-workspace.yaml. */
-function workspacePatterns(dir: string, pkg: Record<string, unknown>): string[] {
+export function workspacePatterns(dir: string, pkg: Record<string, unknown>): string[] {
   const ws = pkg.workspaces;
   const out: string[] = Array.isArray(ws) ? ws.filter((x): x is string => typeof x === "string") : [];
   if (ws && typeof ws === "object" && !Array.isArray(ws) && Array.isArray((ws as { packages?: unknown }).packages)) {
@@ -1916,8 +1933,13 @@ export async function guardCommand(
     try {
       const pre = resolved[i]!;
       if (pre.error) throw pre.error;
-      const version = pre.version;
-      const result = version ? await check(r.ecosystem, r.name, version) : pre.first!;
+      let version = pre.version;
+      let result = version ? await check(r.ecosystem, r.name, version) : pre.first!;
+      // malware in a version nobody typed: the index may still name a hijacked release the registry removed
+      if (version && !r.version && result.findings.some((f) => f.kind === "malicious")) {
+        const newest = await probe.newestIfRemoved(r.ecosystem, r.name, version).catch(() => null);
+        if (newest) result = await check(r.ecosystem, r.name, (version = newest));
+      }
       const extras: VerdictExtras = { lookAlike: lookAlike(r.ecosystem, r.name, result.record?.dependentRepos, result.record?.downloadsLastMonth, result.record?.downloadsTotal) };
       if (result.notFound) extras.existsOnRegistry = await exists(r.ecosystem, r.name);
       // a name that does not exist is not anyone's family member
@@ -1939,7 +1961,7 @@ export async function guardCommand(
           probe.malware(r.ecosystem, r.name, version).catch(() => [] as MalwareReport[]),
           r.ecosystem === "npm" ? probe.installRisk(r.name, r.version ?? (r.range ? version : undefined), result.record).catch(() => null) : Promise.resolve(null),
         ]);
-        extras.malware = malware;
+        extras.malware = r.range && !version ? await stillInstallable(malware, r.ecosystem, r.name, probe) : malware;
         extras.installRisk = installRisk;
       }
       const shown = r.range && version ? { ...r, version } : r;

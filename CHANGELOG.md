@@ -7,22 +7,30 @@
 `{ "ignore": [{ "package": "elliptic", "advisory": "GHSA-848j-6mx2-7j84", "reason": "only used in tests", "until": "2027-06-01" }] }`
 - One entry is one package and one advisory, without wildcards; after `until` it stops counting, with a warning.
 - The text, markdown (also the pull request comment) and JSON reports list what was ignored, and `--since` names
-  the entries a change adds: a pull request can change that file. Known malware is never ignored.
+  the entries a change adds (the first five, then how many more): a pull request can change that file. Known malware is never ignored.
 - `fix` leaves out a patch when everything it fixes is ignored, and says so. `guard` does not read this list.
 
 **`fix` respects overrides kept in `pnpm-workspace.yaml`** (#7, by @benjibunbun in #12). When that file has an
-`overrides` field, `fix` reads and updates it there, keeping comments and formatting, instead of adding
-`pnpm.overrides` to `package.json`.
+`overrides` field and your pnpm reads it (10.5.1 or later), `fix` reads and updates it there, keeping comments
+and formatting.
 
 **`fix` works with pnpm 11 and later**, which no longer read `pnpm.overrides` in `package.json`: the patch was
 written there, reported as done, and ignored by pnpm. When the project names pnpm 11+ (`packageManager`,
-`devEngines`) or was installed with it, `fix` writes to `pnpm-workspace.yaml`, creating it if needed; when it
-cannot tell, it says what pnpm 11 needs. A file `fix` cannot read is one clear message, not a stack trace.
+`devEngines`) or was installed with it, `fix` writes to `pnpm-workspace.yaml`, creating it if needed (in a
+workspace member: the workspace's file); when it cannot tell, it says what pnpm 11 needs. A `package.json` or
+`pnpm-workspace.yaml` with invalid syntax is one clear message, not a stack trace.
 
 **More known malware is called malware.** Older OSV records for PyPI, RubyGems and crates.io word it differently or
-have no summary (`exotel` 0.1.6, `bootstrap-sass` 3.2.0.3, `append-only-vec` 0.1.9): `scan` listed them as
-vulnerabilities. 142 more records are recognised, checked against all 44,603 advisories of the six registries. A
-record that does not say where the hijacked releases end stays a vulnerability, so clean releases are not blocked.
+have no summary (`exotel` 0.1.6, `bootstrap-sass` 3.2.0.3, `onering` 1.4.1): `scan` listed them as
+vulnerabilities. About 140 more records are recognised, checked against all 44,603 advisories of the six registries.
+A record that names a hijacked release but no end counts for that release only.
+
+**Clean packages that `guard` blocked because of an old hijack, fixed.** Known malware is still blocked.
+- `cargo add arrayref` and `pip install num2words`: the package index still named the hijacked release as the
+  latest, months after the registry removed it. `guard` now asks the registry for its newest release.
+- `pip install deep-translator`: the advisory about release 1.8.5 has no end and covered every later one.
+- `cargo add arrayref@0.3` and `pip install 'num2words>=0.5'`: a range is no longer questioned when the registry has
+  removed every malicious release.
 
 **Projects on pnpm 12 are scanned.** It writes its own packages and the project's as two documents into
 `pnpm-lock.yaml`. Foster read the longer one, so in a project with fewer packages than pnpm itself lists (17),

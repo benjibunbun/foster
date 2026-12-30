@@ -1,3 +1,4 @@
+import { shortRef } from "./ignore.js";
 import { fundingLabel } from "./fund.js";
 import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -160,7 +161,7 @@ function summaryLine(findings: Finding[]): string {
 /** Markdown for PR comments and GitHub job summaries. */
 export function formatMarkdown(result: ScanResult): string {
   const out: string[] = ["## 🏠 Foster dependency check", ""];
-  if (result.since) out.push(`Dependencies **added or changed** since \`${result.since.slice(0, 12)}\` (${result.unchangedCount ?? 0} unchanged packages skipped).`, "");
+  if (result.since) out.push(`Dependencies **added or changed** since \`${shortRef(result.since)}\` (${result.unchangedCount ?? 0} unchanged packages skipped).`, "");
   if (result.findings.length === 0) {
     out.push(result.dependencyCount === 0 && !result.since && !result.lockfiles.length ? "Nothing was checked: no supported lockfile found." : result.since && result.dependencyCount === 0 ? "No dependency changes. ✅" : `No orphaned or unpatched dependencies among ${result.dependencyCount} ${result.since ? "new or changed " : ""}packages. ✅`);
   } else {
@@ -204,7 +205,7 @@ export function formatMarkdown(result: ScanResult): string {
 
 export function formatFix(result: FixResult, installCmd: string, ignoring = false): string {
   const lines: string[] = [];
-  if (result.changes.length === 0 && result.skipped.length === 0) return `Nothing to fix: no released drop-in patch ${ignoring ? "is left after what .foster.json ignores" : "matches your dependencies"}.`;
+  if (result.changes.length === 0 && result.skipped.length === 0) return `Nothing to fix: no released drop-in patch matches your dependencies${ignoring ? ", not counting what .foster.json ignores" : ""}.`;
   for (const ch of result.changes) {
     const verb = ch.applied ? (result.written ? "updated" : "would update") : "kept";
     lines.push(`${verb} ${ch.file ? `${ch.file} ` : ""}${ch.field}["${ch.key}"]: ${ch.from ?? "(none)"} → ${ch.to}${ch.note ? `  (${ch.note})` : ""}`);

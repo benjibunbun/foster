@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -272,11 +272,34 @@ describe("pnpm workspace overrides", () => {
     const added = pnpm({ devEngines: { packageManager: { name: "pnpm", version: "^11.0.0" } } }, "# apps\npackages:\n  - apps/*\n");
     expect(text(added.dir, workspaceFile)).toBe(`# apps\npackages:\n  - apps/*\noverrides:\n  ip@2.0.1: ${target}\n`);
     expect(pnpm({}, undefined, '{\n  "packageManager": "pnpm@11.29.1"\n}').files).toEqual([workspaceFile]);
-    // before 10 it does not count at all
+    // a range that allows both settles nothing: what installed the project does
+    const either = { devEngines: { packageManager: [{ name: "pnpm", version: ">=10" }] } };
+    expect(pnpm(either, undefined, '{\n  "packageManager": "pnpm@12.31.0"\n}').files).toEqual([workspaceFile]);
+    expect(pnpm(either)).toMatchObject({ files: ["package.json"], note: expect.stringContaining("pnpm 11 and later") });
+    // before 10.5.1 it does not count at all
+    expect(pnpm({ packageManager: "pnpm@10.5.0" }, "overrides:\n").files).toEqual(["package.json"]);
+    expect(pnpm({ packageManager: "pnpm@10.5.1" }, "overrides:\n").files).toEqual([workspaceFile]);
     expect(pnpm({ packageManager: "pnpm@9.15.9" }, "overrides:\n").files).toEqual(["package.json"]);
     expect(pnpm({}, undefined, "packageManager: pnpm@10.34.10\n")).toMatchObject({ files: ["package.json"], note: undefined });
     // unknown: package.json as before, and the report says what pnpm 11 needs
     expect(pnpm({})).toMatchObject({ files: ["package.json"], note: expect.stringContaining("pnpm 11 and later") });
+  });
+
+  it("writes to the workspace's file for a member with its own lockfile, not to a new one that splits the workspace", () => {
+    const root = workspace("packages:\n  - packages/*\nsharedWorkspaceLockfile: false\n", { name: "root", private: true });
+    const add = (name: string) => {
+      const dir = join(root, ...name.split("/"));
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "a", packageManager: "pnpm@12.31.0" }));
+      writeFileSync(join(dir, "pnpm-lock.yaml"), "");
+      return dir;
+    };
+    const member = add("packages/a");
+    expect(applyFixes(member, [finding()]).changes[0]).toMatchObject({ file: "../../pnpm-workspace.yaml", applied: true });
+    expect(existsSync(join(member, workspaceFile))).toBe(false);
+    expect(parse(text(root, workspaceFile)).overrides).toEqual({ "ip@2.0.1": target });
+    // a folder below the workspace that is not a member stands alone
+    expect(applyFixes(add("examples/x"), [finding()]).changes[0]).toMatchObject({ file: workspaceFile });
   });
 
   it("writes direct and transitive fixes to their respective files", () => {
@@ -316,6 +339,10 @@ describe("pnpm workspace overrides", () => {
     const dir = workspace(yaml);
     applyFixes(dir, [finding()], { force: true });
     expect(text(dir, workspaceFile)).toBe(yaml.replace("'old'", `'${target}'`));
+    const commented = "packages:\r\n  - .\r\n  # - b\r\n\r\noverrides: {}\r\n";
+    const other = workspace(commented);
+    applyFixes(other, [finding()]);
+    expect(text(other, workspaceFile)).toContain("  # - b\r\n\r\noverrides:");
   });
 
   it.each(["overrides: [", "overrides: []\n", "overrides: old\n", "overrides: {}\noverrides: {}\n"])("rejects invalid workspace configuration before writing either file: %s", (yaml) => {

@@ -64,19 +64,22 @@ export async function malwareNotice(ecosystem: Ecosystem, name: string, version:
   return `MALWARE: some releases of ${name} (${ecosystem}) were malicious: ${list}. Check the exact version before you install or keep it.`;
 }
 
+const e = encodeURIComponent;
+const npmPath = (name: string) => (name.startsWith("@") ? `@${e(name.slice(1))}` : e(name));
+const goPath = (name: string) => name.replace(/[A-Z]/g, (c) => `!${c.toLowerCase()}`);
+
 /**
  * Does this exact version exist on the registry? `check x@99.0.0` must not read as "no known
  * vulnerability" for a version nobody can install. null when the registry cannot say (or is not asked).
  */
 export async function versionExists(ecosystem: Ecosystem, name: string, version: string): Promise<boolean | null> {
-  const e = encodeURIComponent;
-  const npmName = name.startsWith("@") ? `@${e(name.slice(1))}` : e(name);
+  const npmName = npmPath(name);
   const url: Partial<Record<Ecosystem, string>> = {
     npm: `https://registry.npmjs.org/${npmName}/${e(version)}`,
     pypi: `https://pypi.org/pypi/${e(name)}/${e(version)}/json`,
     cargo: `https://crates.io/api/v1/crates/${e(name)}/${e(version)}`,
     rubygems: `https://rubygems.org/api/v2/rubygems/${e(name)}/versions/${e(version)}.json`,
-    go: `https://proxy.golang.org/${name.replace(/[A-Z]/g, (c) => `!${c.toLowerCase()}`)}/@v/${e(version)}.info`,
+    go: `https://proxy.golang.org/${goPath(name)}/@v/${e(version)}.info`,
   };
   const target = url[ecosystem];
   if (!target || !/^[\w.+-]+$/.test(version)) return target ? false : null;
@@ -87,4 +90,23 @@ export async function versionExists(ecosystem: Ecosystem, name: string, version:
     if (err instanceof HttpError && (err.status === 404 || err.status === 410)) return false;
     return null;
   }
+}
+
+/**
+ * The registry's own newest release when `version` is no longer on it; null when it still is, or nobody can say.
+ * ecosyste.ms can name a hijacked release as the latest for months after its removal (arrayref 0.3.10).
+ */
+export async function newestIfRemoved(ecosystem: Ecosystem, name: string, version: string): Promise<string | null> {
+  if ((await versionExists(ecosystem, name, version)) !== false) return null;
+  const sources: Partial<Record<Ecosystem, [url: string, read: (body: any) => unknown]>> = {
+    npm: [`https://registry.npmjs.org/${npmPath(name)}/latest`, (b) => b.version],
+    pypi: [`https://pypi.org/pypi/${e(name)}/json`, (b) => b.info?.version],
+    cargo: [`https://crates.io/api/v1/crates/${e(name)}`, (b) => b.crate?.max_stable_version ?? b.crate?.max_version],
+    rubygems: [`https://rubygems.org/api/v1/versions/${e(name)}/latest.json`, (b) => b.version],
+    go: [`https://proxy.golang.org/${goPath(name)}/@latest`, (b) => b.Version],
+  };
+  const source = sources[ecosystem];
+  if (!source) return null;
+  const newest = await fetchJson(source[0], { timeoutMs: 10_000, retries: 1 }).then(source[1], () => null);
+  return typeof newest === "string" && /\d/.test(newest) && newest !== version ? newest : null;
 }

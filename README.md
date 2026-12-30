@@ -30,9 +30,10 @@ npx foster-oss@latest fund                                # which at-risk depend
 npx foster-oss@latest fix                                 # switch to published drop-in patches (edits package.json or pnpm-workspace.yaml)
 ```
 
-`fix` updates direct dependencies in `package.json`. For pnpm transitive dependencies, it uses `overrides` in
-`pnpm-workspace.yaml` when that field exists or the project uses pnpm 11 or later (which reads them nowhere
-else); otherwise it uses `pnpm.overrides` in `package.json`. Existing overrides are kept unless you pass `--force`.
+`fix` updates direct dependencies in `package.json`. For pnpm transitive dependencies, it writes where
+your pnpm reads overrides: `overrides` in `pnpm-workspace.yaml` for pnpm 11 or later, or when that field already
+exists and your pnpm reads it (10.5.1 or later); otherwise `pnpm.overrides` in `package.json`. When both files
+have overrides, both are updated. Existing overrides are kept unless you pass `--force`.
 Run with `--dry-run` to inspect the changes first; `fix` never installs packages.
 
 <p align="center"><img src="brand/guard-demo.svg" alt="foster-oss guard blocking known malware (lodahs), a hallucinated name and an abandoned vulnerable package (request)" width="820"></p>
@@ -406,7 +407,7 @@ nearest one above it (not `~/.foster.json`):
 `package` is one name without a version (`pypi:name` to say which registry) and `advisory` the id Foster prints;
 `reason` and `until` (the last day it counts) are optional. The package's other advisories are still reported. A
 pull request can change this file, so the text, markdown and JSON reports list what was ignored (SARIF leaves it
-out), `--since` also names the entries a change adds, and known malware is reported whatever the file says.
+out), `--since` also names the entries a change adds (the first five, then how many more), and known malware is reported whatever the file says.
 
 `fix` is npm-ecosystem only for now (npm, pnpm, yarn). Other ecosystems get findings only.
 

@@ -8,7 +8,7 @@ import { getPackage } from "./ecosystems.js";
 import { mapLimit } from "./http.js";
 import { findIgnoreRule, loadIgnoreRules, type IgnoreRule } from "./ignore.js";
 import { detectLockfiles, mergeInto, readDependencies } from "./lockfile.js";
-import { describeForDependency, isInformational, getVulns, lowestFixAbove, newerReleaseEscapes, queryBatch, type OsvVuln, type VulnForDependency } from "./osv.js";
+import { describeForDependency, isInformational, getVulns, openHijack, lowestFixAbove, newerReleaseEscapes, queryBatch, type OsvVuln, type VulnForDependency } from "./osv.js";
 import { compareVersions, rangeIncludes } from "./versions.js";
 import { alternativesFor } from "./replacements.js";
 import type { AdvisorySummary, Dependency, Finding, FindingSummary, IgnoredAdvisory, MaintenanceStatus, OrphanRecord, ScanResult, Severity } from "./types.js";
@@ -220,8 +220,9 @@ export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions 
     for (const id of vulnIds[i] ?? []) {
       const v = vulnDetails.get(id);
       if (!v || v.withdrawn || isInformational(v)) continue;
-      const d = describeForDependency(v, dep);
-      vulns.push(d);
+      const hijacked = openHijack(v);
+      if (hijacked !== undefined && hijacked !== "0" && hijacked !== dep.version) continue; // a later, clean release
+      vulns.push(describeForDependency(v, dep));
     }
     // from git or a URL: the registry's advisories and status describe another artefact. Known malware stays.
     const counted = dep.external ? vulns.filter((v) => v.isMalware) : vulns;
@@ -263,7 +264,8 @@ export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions 
     const malware = p.vulns.filter((v) => v.isMalware);
     if (malware.length) {
       const advisories = dedupeAdvisories(malware.map((v) => ({ ...v.advisory, severity: "CRITICAL" as Severity })));
-      const fix = highestVersion(malware.flatMap((v) => v.fixedVersions));
+      // "0.1.10-0" is RustSec's way to end a range, not a release anyone can move to
+      const fix = highestVersion(malware.flatMap((v) => v.fixedVersions).filter((f) => !f.endsWith("-0")));
       findings.push({
         kind: "malicious",
         dependency: p.dep,
@@ -299,7 +301,9 @@ export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions 
       findings.push(f);
     }
   }
-  return sortFindings(findings);
+  // Looked up only because of an ignored advisory: worth a finding of its own when other advice builds on it.
+  const needed = (f: Finding) => index.has(indexKey(f.dependency.ecosystem, f.dependency.name)) || findings.some((o) => o.dependency.via?.includes(f.dependency.name));
+  return sortFindings(findings.filter((f) => f.kind !== "orphaned" || needed(f)));
 }
 
 function dedupeAdvisories(list: AdvisorySummary[]): AdvisorySummary[] {
@@ -367,7 +371,7 @@ function toFinding(
       status: record.status,
       severity: "UNKNOWN",
       advisories: [],
-      message: `${label}: widely used but ${record.status} (${record.reasons.join("; ")}). No known vulnerability today${hasIgnored || found ? " besides what .foster.json ignores" : ""}.`,
+      message: `${label}: ${hasIgnored ? "" : "widely used but "}${record.status} (${record.reasons.join("; ")}). No known vulnerability today${hasIgnored || found ? " besides what .foster.json ignores" : ""}.`,
     };
   }
   return null;

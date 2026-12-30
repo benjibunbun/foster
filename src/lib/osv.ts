@@ -113,6 +113,8 @@ export async function getVulns(ids: Iterable<string>): Promise<Map<string, OsvVu
   return new Map(unique.map((id, i) => [id, vulns[i] as OsvVuln]));
 }
 
+const titleOf = (v: OsvVuln, id: string) => v.summary ?? v.details?.split("\n")[0]?.slice(0, 160) ?? id;
+
 function displayId(v: OsvVuln): string {
   if (v.id.startsWith("GHSA-")) return v.id;
   return v.aliases?.find((a) => a.startsWith("GHSA-")) ?? v.id;
@@ -138,13 +140,13 @@ export function describeForDependency(v: OsvVuln, dep: Dependency): VulnForDepen
     }
   }
   const id = displayId(v);
-  const isMalware = isMalwareRecord(v);
+  const isMalware = isMalwareRecord(v, installed);
   return {
     advisory: {
       id,
       url: id.startsWith("GHSA-") ? `https://github.com/advisories/${id}` : `https://osv.dev/vulnerability/${v.id}`,
       severity,
-      title: v.summary ?? v.details?.split("\n")[0]?.slice(0, 160) ?? id,
+      title: titleOf(v, id),
     },
     fixedVersions: [...new Set(fixed)],
     lastAffected: [...new Set(lastAffected)],
@@ -204,19 +206,35 @@ const BACKDOORED_RELEASE =
   /^(?!.*without this backdoor).*(\bcode([- ](execution|injection))? backdoor\b|^backdoor in [\w.-]+$|\bcompromised, malicious releases? made\b|\bwas taken over via user account compromise\b|\bcredential-stealing code\b|\bcontaining malware\b|\bwas removed from crates\.io (for|due to) [\w ]*\bmalicious (code|dependency)\b)/i;
 
 /**
- * Does the record say where the malicious releases end? PyPI's records of hijacked releases often do not
- * (deep-translator: everything since 1.8.5), and would make every later, clean release malware.
+ * Records that match releases they are not about: marcador restarted its numbering after 0.17, and bit-flags
+ * was registered again by someone else. Ordinary advisories for Foster, not malware reports.
  */
-const isBounded = (v: Pick<OsvVuln, "affected">) =>
-  (v.affected ?? []).every((a) => (a.ranges ?? []).every((r) => r.events?.at(-1)?.introduced === undefined));
+const NOT_THESE_RELEASES = new Set(["GHSA-57qv-h9m7-jxfg", "PYSEC-2022-185", "RUSTSEC-2023-0124"]);
 
-/** Is this OSV record a malware report (a malicious package or a hijacked release) rather than a vulnerability? */
-export function isMalwareRecord(v: Pick<OsvVuln, "id" | "aliases" | "summary" | "details" | "affected"> & { database_specific?: OsvVuln["database_specific"] }): boolean {
+type ReportText = Pick<OsvVuln, "summary" | "details">;
+const reportText = (v: ReportText) => v.summary || (v.details ?? "").trim().split("\n")[0]!;
+
+/**
+ * The hijacked release of a record that names one but no end (deep-translator: everything since 1.8.5), as
+ * PyPI's often do: later releases are clean. "0" when it names no release either; undefined for other records.
+ */
+export function openHijack(v: ReportText & Pick<OsvVuln, "affected">): string | undefined {
+  const text = reportText(v);
+  if (MALWARE_PACKAGE.test(text) || !BACKDOORED_RELEASE.test(text)) return undefined;
+  const from = (v.affected ?? []).flatMap((a) => a.ranges ?? []).map((r) => r.events?.at(-1)?.introduced).find((x) => x !== undefined);
+  return from?.replace(/-0$/, "").replace(/^0\.0\.0$/, "0"); // RustSec writes "0.3.10-0" for 0.3.10
+}
+
+/** Is this OSV record a malware report (a malicious package or a hijacked release, `version` when known) rather than a vulnerability? */
+export function isMalwareRecord(v: Pick<OsvVuln, "id" | "aliases" | "summary" | "details" | "affected"> & { database_specific?: OsvVuln["database_specific"] }, version?: string): boolean {
+  if (NOT_THESE_RELEASES.has(v.id)) return false;
   // CWE-506: Embedded Malicious Code
   if (v.database_specific?.cwe_ids?.includes("CWE-506")) return true;
   if (v.id.startsWith("MAL-") || (v.aliases ?? []).some((a) => a.startsWith("MAL-")) || MALWARE_REPORT.test(v.summary ?? "")) return true;
-  const text = v.summary || (v.details ?? "").trim().split("\n")[0]!;
-  return MALWARE_PACKAGE.test(text) || (BACKDOORED_RELEASE.test(text) && isBounded(v));
+  const text = reportText(v);
+  if (MALWARE_PACKAGE.test(text)) return true;
+  const open = openHijack(v);
+  return BACKDOORED_RELEASE.test(text) && (open === undefined || open === version);
 }
 
 export interface MalwareReport {
@@ -225,6 +243,8 @@ export interface MalwareReport {
   title: string;
   /** Every release is malicious (the report starts at version 0), not just some hijacked versions. */
   wholePackage: boolean;
+  /** The malicious releases, when the report lists them. */
+  versions?: string[];
 }
 
 /**
@@ -243,15 +263,16 @@ export async function malwareReports(ecosystem: Ecosystem, name: string, version
     token = res.next_page_token;
   } while (token);
   const dep: Dependency = { ecosystem, name, version: version ?? "0", direct: true, source: "guard" };
-  return vulns
-    .filter((v) => !v.withdrawn && isMalwareRecord(v))
+  const reports = vulns
+    .filter((v) => !v.withdrawn && isMalwareRecord(v, version))
     .map((v) => {
       const id = v.id.startsWith("MAL-") ? v.id : (v.aliases?.find((a) => a.startsWith("MAL-")) ?? displayId(v));
       const wholePackage = (v.affected ?? []).some(
-        (a) => sameName(a.package?.name, dep) && (a.ranges ?? []).some((r) => r.events?.[0]?.introduced === "0"),
+        (a) => sameName(a.package?.name, dep) && (a.ranges ?? []).some((r) => /^0(\.0\.0-0)?$/.test(r.events?.[0]?.introduced ?? "")),
       );
-      return { id, url: `https://osv.dev/vulnerability/${v.id}`, title: v.summary ?? id, wholePackage };
+      return { id, url: `https://osv.dev/vulnerability/${v.id}`, title: titleOf(v, id), wholePackage, versions: (v.affected ?? []).filter((a) => sameName(a.package?.name, dep)).flatMap((a) => a.versions ?? []) };
     });
+  return [...new Map(reports.map((r) => [r.id, r])).values()]; // PyPI's copy of a GitHub advisory has the same id here
 }
 
 export { compareVersions } from "./versions.js";
@@ -307,9 +328,9 @@ export async function lockfileMalware(deps: Dependency[]): Promise<LockedMalware
   deps.forEach((dep, i) => {
     for (const id of ids[i] ?? []) {
       const v = details.get(id);
-      if (!v || v.withdrawn || !isMalwareRecord(v)) continue;
+      if (!v || v.withdrawn || !isMalwareRecord(v, dep.version)) continue;
       const mal = v.id.startsWith("MAL-") ? v.id : (v.aliases?.find((a) => a.startsWith("MAL-")) ?? displayId(v));
-      out.push({ dependency: dep, report: { id: mal, url: `https://osv.dev/vulnerability/${v.id}`, title: v.summary ?? mal, wholePackage: false } });
+      out.push({ dependency: dep, report: { id: mal, url: `https://osv.dev/vulnerability/${v.id}`, title: titleOf(v, mal), wholePackage: false } });
     }
   });
   return out;

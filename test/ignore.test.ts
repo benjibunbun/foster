@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { findIgnoreRule, loadIgnoreRules } from "../src/lib/ignore.js";
+import { findIgnoreRule, loadIgnoreRules, shortRef } from "../src/lib/ignore.js";
 import { formatMarkdown, formatSarif, formatText } from "../src/lib/report.js";
 import { analyzeDependencies, scanProject, shouldFail } from "../src/lib/scan.js";
 import type { Dependency } from "../src/lib/types.js";
@@ -92,6 +92,7 @@ describe("the ignore list in .foster.json", () => {
   });
 
   it("names the entries a change adds, also when they accept something already installed", async () => {
+    expect([shortRef("origin/develop-next"), shortRef("33fc4d2".padEnd(40, "0"))]).toEqual(["origin/develop-next", "33fc4d200000"]);
     const dir = project({ ignore: [{ package: "old", advisory: "X-1" }] });
     const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { stdio: "pipe" });
     git("init", "-q");
@@ -125,13 +126,17 @@ describe("the ignore list in .foster.json", () => {
     const asked: string[] = [];
     vi.stubGlobal("fetch", async (url: string) => {
       asked.push(String(url));
-      if (String(url).includes("querybatch")) return new Response(JSON.stringify({ results: [{ vulns: [{ id: "GHSA-aaaa-aaaa-aaaa" }] }] }));
-      if (String(url).includes("osv.dev")) return new Response(JSON.stringify({ id: "GHSA-aaaa-aaaa-aaaa", summary: "Bug", affected: [{ package: { name: "gone", ecosystem: "npm" }, ranges: [{ type: "SEMVER", events: [{ introduced: "0" }] }] }] }));
+      const id = /GHSA-(a|b)/.exec(String(url))?.[1] === "b" ? "GHSA-bbbb-bbbb-bbbb" : "GHSA-aaaa-aaaa-aaaa";
+      if (String(url).includes("querybatch")) return new Response(JSON.stringify({ results: [{ vulns: [{ id: "GHSA-aaaa-aaaa-aaaa" }] }, { vulns: [{ id: "GHSA-bbbb-bbbb-bbbb" }] }] }));
+      if (String(url).includes("osv.dev")) return new Response(JSON.stringify({ id, summary: "Bug", affected: [{ package: { name: id.includes("b") ? "child" : "gone", ecosystem: "npm" }, ranges: [{ type: "SEMVER", events: [{ introduced: "0" }] }] }] }));
       return new Response(JSON.stringify({ name: "gone", repo_metadata: { archived: true } }));
     });
-    const findings = await analyzeDependencies([dep("gone", "1.0.0")], { registryFile: offline.registryFile, indexFile: offline.indexFile, ignore: [{ ecosystem: null, name: "gone", advisory: "GHSA-aaaa-aaaa-aaaa" }] });
+    const scan = (via: string[]) => analyzeDependencies([dep("gone", "1.0.0"), { ...dep("child", "1.0.0"), direct: false, via }], { registryFile: offline.registryFile, indexFile: offline.indexFile, ignore: [{ ecosystem: null, name: "gone", advisory: "GHSA-aaaa-aaaa-aaaa" }] });
+    const kinds = async (via: string[]) => (await scan(via)).map((f) => `${f.dependency.name} ${f.kind}`).sort();
+    expect(await kinds(["gone"])).toEqual(["child orphaned-vulnerable", "gone orphaned"]);
     expect(asked.some((u) => u.includes("ecosyste.ms"))).toBe(true);
-    expect(findings).toMatchObject([{ kind: "orphaned", status: "dead" }]);
+    // on its own, a little-used package with an accepted advisory is no finding
+    expect(await kinds(["other"])).toEqual(["child orphaned-vulnerable"]);
   });
 
   it("never ignores known malware, and still reports the advisories next to an ignored one", async () => {

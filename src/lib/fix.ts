@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import semver from "semver";
 import { isAlias, isCollection, isMap, isScalar, parseDocument, Scalar, visit, type YAMLMap } from "yaml";
+import { workspaceDirs, workspacePatterns } from "./guard.js";
 import { detectLockfiles, readDependencies, type NodeManager } from "./lockfile.js";
 import type { Finding } from "./types.js";
 
@@ -58,44 +59,62 @@ const badFile = (file: string, message: string) => Object.assign(new Error(`${fi
 
 const PNPM_WORKSPACE = "pnpm-workspace.yaml";
 
-/** pnpm's major version, from what the project asks for or what installed its node_modules; undefined when neither says. */
-function pnpmMajor(pkg: Json, dir: string): number | undefined {
-  const engine = (pkg.devEngines as Json | undefined)?.packageManager as { name?: unknown; version?: unknown } | undefined;
+/** Is this version or range certain to stay inside `range`? */
+const within = (version: string | undefined, range: string) => version !== undefined && semver.validRange(version) !== null && semver.subset(version, range);
+
+/**
+ * pnpm's version (or range), from what the project asks for or what installed its node_modules: the first that
+ * settles whether it is 11 or later. undefined when none does (devEngines ">=10" and nothing installed).
+ */
+function pnpmVersion(pkg: Json, dir: string): string | undefined {
+  const engine = [(pkg.devEngines as Json | undefined)?.packageManager].flat().find((e) => (e as Json | undefined)?.name === "pnpm") as Json | undefined;
   let installed = "";
   try {
     installed = readFileSync(join(dir, "node_modules", ".modules.yaml"), "utf8");
   } catch {
     // not installed here
   }
-  const major =
-    /^pnpm@(\d+)/.exec(String(pkg.packageManager ?? ""))?.[1] ??
-    (engine?.name === "pnpm" ? /\d+/.exec(String(engine.version ?? ""))?.[0] : undefined) ??
-    /\bpackageManager"?:\s*"?pnpm@(\d+)/.exec(installed)?.[1];
-  return major === undefined ? undefined : Number(major);
+  return [
+    /^pnpm@([^+]+)/.exec(String(pkg.packageManager ?? ""))?.[1],
+    engine && String(engine.version ?? ""),
+    /\bpackageManager"?:\s*"?pnpm@([^\s"',+]+)/.exec(installed)?.[1],
+  ].find((v) => within(v, PNPM_11) || within(v, "<11.0.0-0"));
 }
+const PNPM_11 = ">=11.0.0-0";
 
 /**
- * Where the manager reads overrides. pnpm moved them: up to 10.4 only package.json counts; from 10.5
+ * Where the manager reads overrides. pnpm moved them: up to 10.5.0 only package.json counts; from 10.5.1
  * pnpm-workspace.yaml counts too, unless package.json has overrides or resolutions; from 11 only
  * pnpm-workspace.yaml does.
  */
 function overrideContainers(pkg: Json, manager: NodeManager, dir: string): OverrideContainer[] {
   if (manager !== "pnpm") return [manifestOverrides(pkg, manager)];
-  const major = pnpmMajor(pkg, dir);
-  if (major !== undefined && major >= 11) return [workspaceOverrides(dir, true)!];
-  const workspace = major !== undefined && major < 10 ? null : workspaceOverrides(dir, false);
-  const note = major === undefined ? `pnpm 11 and later read this only from overrides in ${PNPM_WORKSPACE}: add it there if you use one` : undefined;
+  const version = pnpmVersion(pkg, dir);
+  if (within(version, PNPM_11)) return [workspaceOverrides(dir, true)!];
+  const workspace = within(version, "<10.5.1") ? null : workspaceOverrides(dir, false);
+  const note = version === undefined ? `pnpm 11 and later read this only from overrides in ${PNPM_WORKSPACE}: add it there if you use one` : undefined;
   if (!workspace) return [{ ...manifestOverrides(pkg, manager), note }];
   const filled = (v: unknown) => typeof v === "object" && v !== null && Object.keys(v).length > 0;
   return filled((pkg.pnpm as Json | undefined)?.overrides) || filled(pkg.resolutions) ? [workspace, manifestOverrides(pkg, manager)] : [workspace];
 }
 
+/** The pnpm-workspace.yaml pnpm reads for dir, relative to it: its own, or that of the workspace it is a member of. */
+function workspaceFile(dir: string): string {
+  if (existsSync(join(dir, PNPM_WORKSPACE))) return PNPM_WORKSPACE;
+  for (let up = dirname(dir), prev = dir; up !== prev; prev = up, up = dirname(up)) {
+    if (!existsSync(join(up, PNPM_WORKSPACE))) continue;
+    if (workspaceDirs(up, workspacePatterns(up, {})).includes(dir)) return relative(dir, join(up, PNPM_WORKSPACE)).replace(/\\/g, "/");
+    break;
+  }
+  return PNPM_WORKSPACE;
+}
+
 /** The `overrides` of pnpm-workspace.yaml; null when it has none, unless `create` is set. */
 function workspaceOverrides(dir: string, create: boolean): OverrideContainer | null {
-  const file = PNPM_WORKSPACE;
+  const file = create ? workspaceFile(dir) : PNPM_WORKSPACE;
   if (create || existsSync(join(dir, file))) {
     const raw = existsSync(join(dir, file)) ? readFileSync(join(dir, file), "utf8") : "";
-    const original = raw.replace(/^\uFEFF/, "");
+    const original = raw.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
     const doc = parseDocument(original, { merge: true });
     if (doc.errors.length) throw badFile(file, doc.errors[0]!.message);
     // pnpm reads resolved YAML values, including aliases and merge keys.
@@ -175,7 +194,7 @@ function workspaceOverrides(dir: string, create: boolean): OverrideContainer | n
           const indent = original.match(/^( +)\S/m)?.[1]?.length ?? 2;
           let out = doc.toString({ indent, indentSeq: !/^- /m.test(original), lineWidth: 0, flowCollectionPadding });
           if (original && !original.endsWith("\n")) out = out.replace(/\n$/, "");
-          if (original.includes("\r\n")) out = out.replace(/\n/g, "\r\n");
+          if (raw.includes("\r\n")) out = out.replace(/\n/g, "\r\n");
           return (raw.startsWith("\uFEFF") ? "\uFEFF" : "") + out;
         },
       };

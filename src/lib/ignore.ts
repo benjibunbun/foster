@@ -40,6 +40,9 @@ function parseEntry(entry: unknown): IgnoreRule | null {
   return { ecosystem, name, advisory: e.advisory, reason: oneLine(e.reason ?? "") || undefined, until: e.until };
 }
 
+/** A commit hash shortened; a branch or tag name as it is. */
+export const shortRef = (ref: string) => ref.replace(/^([0-9a-f]{12})[0-9a-f]{28,}$/, "$1");
+
 /** At most five, then how many more: a file with thousands of entries must not drown the report. */
 export const firstFew = (list: (string | number)[]) => list.slice(0, 5).join(", ") + (list.length > 5 ? ` and ${list.length - 5} more` : "");
 
@@ -63,7 +66,7 @@ export function loadIgnoreRules(dir: string, warnings: string[], now = new Date(
     const key = (r: IgnoreRule) => JSON.stringify([r.ecosystem, r.name, r.advisory, r.until]);
     const before = new Set(parseRules(old.text ?? "{}", [], now).map(key));
     const added = rules.filter((r) => !before.has(key(r)));
-    if (added.length) warnings.push(`.foster.json: ${added.length} ignore ${added.length === 1 ? "entry" : "entries"} added or changed since ${since.ref.slice(0, 12)}: ${firstFew(added.map((r) => `\`${r.name}\` \`${r.advisory}\``))}`);
+    if (added.length) warnings.push(`.foster.json: ${added.length} ignore ${added.length === 1 ? "entry" : "entries"} added or changed since ${shortRef(since.ref)}: ${firstFew(added.map((r) => `\`${r.name}\` \`${r.advisory}\``))}`);
   }
   return rules;
 }
