@@ -609,15 +609,17 @@ export function parseBunLock(text: string): [string, string][] {
 }
 
 /**
- * The lockfile document of a pnpm-lock.yaml. pnpm 11+ can write several YAML documents into one file (a
- * leading document about the package manager itself, then the lockfile): take the one with the packages.
+ * The contents of a pnpm-lock.yaml. pnpm 11+ can write two YAML documents into one file: one about pnpm itself
+ * and config dependencies, then the project's lockfile. Everything in both gets installed, so the packages of
+ * all documents count, and the last document's say about the project itself.
  */
 export function pnpmLockDocument(text: string): Record<string, unknown> | null {
   const docs = YAML.parseAllDocuments(text).map((d) => d.toJS() as unknown);
   const objects = docs.filter((d): d is Record<string, unknown> => !!d && typeof d === "object");
-  // the leading document can have its own small "packages" (pnpm's own dependencies): take the biggest
-  const size = (d: Record<string, unknown>) => Object.keys((d.packages as object | undefined) ?? {}).length + Object.keys((d.snapshots as object | undefined) ?? {}).length;
-  return [...objects].sort((a, b) => size(b) - size(a))[0] ?? null;
+  if (objects.length < 2) return objects[0] ?? null;
+  const merged: Record<string, unknown> = { ...objects.at(-1)! };
+  for (const key of ["packages", "snapshots"]) if (objects.some((d) => d[key])) merged[key] = Object.assign({}, ...objects.map((d) => d[key]));
+  return merged;
 }
 
 /** pnpm-lock.yaml, lockfile versions 5.x, 6.x and 9.x. */

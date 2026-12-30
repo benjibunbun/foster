@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,6 +33,9 @@ describe("the ignore list in .foster.json", () => {
     expect(formatText(result)).toContain("1 advisory ignored by .foster.json:\n- ip@2.0.1 GHSA-2p57-rm9w-gvfp [HIGH]: only in tests (until 2999-01-01)");
     expect(formatMarkdown(result)).toContain("- `ip@2.0.1` GHSA-2p57-rm9w-gvfp [HIGH]: `only in tests` (until 2999-01-01)");
     expect(formatSarif(result, "0", dir)).not.toContain(IP.advisory);
+    expect(result.findings[0]!.message).toContain("No known vulnerability today besides what .foster.json ignores.");
+    expect(formatText(result)).not.toContain("no known vulnerability today");
+    expect(formatMarkdown(result)).not.toContain("no known vulnerability today");
     expect(formatText({ ...result, findings: [] })).toContain("1 advisory ignored");
     expect(formatMarkdown({ ...result, findings: [] })).toContain("1 advisory ignored");
   });
@@ -59,14 +63,14 @@ describe("the ignore list in .foster.json", () => {
       return { rules: loadIgnoreRules(dir, warnings, new Date(day)).length, warnings: warnings.join("\n") };
     };
     expect(on("2027-06-01T23:00:00Z")).toEqual({ rules: 1, warnings: "" });
-    expect(on("2027-06-02T00:00:00Z")).toMatchObject({ rules: 0, warnings: expect.stringContaining("ended on 2027-06-01") });
+    expect(on("2027-06-02T00:00:00Z")).toMatchObject({ rules: 0, warnings: expect.stringContaining("not used any more: `ip` `GHSA-2p57-rm9w-gvfp` on 2027-06-01") });
   });
 
   it("uses no entry it cannot read exactly, and warns", () => {
-    const bad = [{ package: "ip" }, { advisory: IP.advisory }, { package: "*", advisory: IP.advisory }, { package: "ip", advisory: "*" }, { ...IP, until: "soon" }, { ...IP, until: "2027-02-31" }, "ip", null];
+    const bad = [{ package: "ip" }, { advisory: IP.advisory }, { package: "*", advisory: IP.advisory }, { package: "ip", advisory: "*" }, { ...IP, until: "soon" }, { ...IP, until: "2027-02-31" }, { ...IP, package: "ip@2.0.1" }, { ...IP, package: "npm:@a/ip@1" }, "ip", null];
     const warnings: string[] = [];
     expect(loadIgnoreRules(project({ ignore: bad }), warnings)).toEqual([]);
-    expect(warnings).toHaveLength(bad.length);
+    expect(warnings).toEqual([expect.stringContaining("ignore entry 1, 2, 3, 4, 5 and 5 more.")]);
     for (const config of ["{ nope", { ignore: IP }]) {
       const w: string[] = [];
       expect(loadIgnoreRules(project(config), w)).toEqual([]);
@@ -77,6 +81,29 @@ describe("the ignore list in .foster.json", () => {
       expect(loadIgnoreRules(project(config), w)).toEqual([]);
       expect(w).toEqual([]);
     }
+  });
+
+  it("stays short however many entries the file has: a job summary over 1 MiB is not shown", async () => {
+    const ended = Array.from({ length: 5000 }, (_, i) => ({ package: `p${i}`, advisory: "X-1", until: "2020-01-01" }));
+    const result = await scanProject(project({ ignore: [IP, ...Array(5000).fill(0), ...ended] }), offline);
+    expect(result.ignored).toHaveLength(1);
+    expect(result.warnings).toHaveLength(2);
+    expect(formatMarkdown(result).length).toBeLessThan(3000);
+  });
+
+  it("names the entries a change adds, also when they accept something already installed", async () => {
+    const dir = project({ ignore: [{ package: "old", advisory: "X-1" }] });
+    const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { stdio: "pipe" });
+    git("init", "-q");
+    git("add", "-A");
+    git("commit", "-qm", "base");
+    const since = () => scanProject(dir, { ...offline, since: "HEAD" });
+    expect((await since()).warnings).toEqual([]);
+    writeFileSync(join(dir, ".foster.json"), JSON.stringify({ ignore: [{ package: "old", advisory: "X-1" }, IP] }, null, 2));
+    const result = await since();
+    expect(result.dependencyCount).toBe(0);
+    expect(formatMarkdown(result)).toContain("1 ignore entry added or changed since HEAD: `ip` `GHSA-2p57-rm9w-gvfp`");
+    expect((await scanProject(dir, { ...offline, since: "nope" })).warnings.join()).not.toContain("added or changed");
   });
 
   it("keeps a reason to one plain line: it reaches pull request comments and terminals", async () => {
@@ -92,6 +119,19 @@ describe("the ignore list in .foster.json", () => {
     expect((await scan([]))[0]?.kind).toBe("patch-available");
     expect((await scan(["GHSA-other"]))[0]?.kind).toBe("patch-available");
     expect((await scan([IP.advisory]))[0]?.kind).toBe("orphaned");
+  });
+
+  it("still looks up who maintains a package whose advisory is ignored: other advice depends on it", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      asked.push(String(url));
+      if (String(url).includes("querybatch")) return new Response(JSON.stringify({ results: [{ vulns: [{ id: "GHSA-aaaa-aaaa-aaaa" }] }] }));
+      if (String(url).includes("osv.dev")) return new Response(JSON.stringify({ id: "GHSA-aaaa-aaaa-aaaa", summary: "Bug", affected: [{ package: { name: "gone", ecosystem: "npm" }, ranges: [{ type: "SEMVER", events: [{ introduced: "0" }] }] }] }));
+      return new Response(JSON.stringify({ name: "gone", repo_metadata: { archived: true } }));
+    });
+    const findings = await analyzeDependencies([dep("gone", "1.0.0")], { registryFile: offline.registryFile, indexFile: offline.indexFile, ignore: [{ ecosystem: null, name: "gone", advisory: "GHSA-aaaa-aaaa-aaaa" }] });
+    expect(asked.some((u) => u.includes("ecosyste.ms"))).toBe(true);
+    expect(findings).toMatchObject([{ kind: "orphaned", status: "dead" }]);
   });
 
   it("never ignores known malware, and still reports the advisories next to an ignored one", async () => {

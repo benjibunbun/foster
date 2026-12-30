@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { pnpmLockGraph } from "../src/lib/graph.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -19,6 +20,10 @@ describe("lockfiles", () => {
   it("reads a pnpm lockfile written as several YAML documents", () => {
     const text = "---\npackageManagerDependencies:\n  pnpm: 12.0.0\n---\nlockfileVersion: '9.0'\npackages:\n  react@18.2.0:\n    resolution: {integrity: x}\n";
     expect(parsePnpmLock(text)).toEqual([["react", "18.2.0"]]);
+    // however many packages either has: pnpm 12 lists 17 of its own, more than a small project
+    const both = "---\nimporters:\n  .:\n    configDependencies: {}\npackages:\n  a@1.0.0: {}\n  b@1.0.0: {}\nsnapshots:\n  a@1.0.0: {}\n---\nimporters:\n  .:\n    dependencies:\n      ip: {specifier: 2.0.1, version: 2.0.1}\npackages:\n  ip@2.0.1: {}\nsnapshots:\n  ip@2.0.1: {}\n";
+    expect(parsePnpmLock(both)).toEqual([["a", "1.0.0"], ["b", "1.0.0"], ["ip", "2.0.1"]]);
+    expect([...pnpmLockGraph(both)!.roots!]).toEqual(["ip@2.0.1"]);
   });
   it("reads bun.lock (JSONC) and skips workspace and git entries", () => {
     const text = `{

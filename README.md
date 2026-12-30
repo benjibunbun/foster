@@ -30,9 +30,9 @@ npx foster-oss@latest fund                                # which at-risk depend
 npx foster-oss@latest fix                                 # switch to published drop-in patches (edits package.json or pnpm-workspace.yaml)
 ```
 
-`fix` updates direct dependencies in `package.json`. For pnpm transitive dependencies, it uses
-`overrides` in `pnpm-workspace.yaml` when that field already exists; otherwise it uses
-`pnpm.overrides` in `package.json`. Existing overrides are kept unless you pass `--force`.
+`fix` updates direct dependencies in `package.json`. For pnpm transitive dependencies, it uses `overrides` in
+`pnpm-workspace.yaml` when that field exists or the project uses pnpm 11 or later (which reads them nowhere
+else); otherwise it uses `pnpm.overrides` in `package.json`. Existing overrides are kept unless you pass `--force`.
 Run with `--dry-run` to inspect the changes first; `fix` never installs packages.
 
 <p align="center"><img src="brand/guard-demo.svg" alt="foster-oss guard blocking known malware (lodahs), a hallucinated name and an abandoned vulnerable package (request)" width="820"></p>
@@ -397,15 +397,16 @@ every ecosystem from Foster's reviewed list in [`registry/alternatives.json`](re
 (e.g. `jwt-go` → `golang-jwt/jwt/v5`, `failure` → `anyhow`/`thiserror`, `phpexcel` → `phpspreadsheet`).
 
 **Accept a finding you have looked at**, so CI stays green, in the `.foster.json` of the scanned folder or the
-nearest one above it:
+nearest one above it (not `~/.foster.json`):
 
 ```json
 { "ignore": [{ "package": "elliptic", "advisory": "GHSA-848j-6mx2-7j84", "reason": "only used in tests", "until": "2027-06-01" }] }
 ```
 
-`package` is one name (`pypi:name` to say which registry) and `advisory` the id Foster prints; `reason` and
-`until` (the last day it counts) are optional. The package's other advisories are still reported. A pull request
-can change this file, so every report lists what was ignored, and known malware is reported whatever it says.
+`package` is one name without a version (`pypi:name` to say which registry) and `advisory` the id Foster prints;
+`reason` and `until` (the last day it counts) are optional. The package's other advisories are still reported. A
+pull request can change this file, so the text, markdown and JSON reports list what was ignored (SARIF leaves it
+out), `--since` also names the entries a change adds, and known malware is reported whatever the file says.
 
 `fix` is npm-ecosystem only for now (npm, pnpm, yarn). Other ecosystems get findings only.
 
@@ -470,7 +471,7 @@ public source, the original license kept, and a regression test for each advisor
 
 New here? Pick a [good first issue](https://github.com/foster-oss/foster/labels/good%20first%20issue)
 or something marked [help wanted](https://github.com/foster-oss/foster/labels/help%20wanted): Maven and
-NuGet support, translations of the site, replacement suggestions, an ignore file, and more. Start with
+NuGet support, translations of the site, replacement suggestions, and more. Start with
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Foster's rules are in [GOVERNANCE.md](GOVERNANCE.md), its stance on AI-written code in

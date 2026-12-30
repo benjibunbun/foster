@@ -47,31 +47,72 @@ type Json = Record<string, unknown>;
 interface OverrideContainer {
   field: string;
   file?: string;
+  note?: string;
   get(key: string): unknown;
   set(key: string, value: string): void;
   stringify?(): string;
 }
 
-function overrideContainer(pkg: Json, manager: NodeManager, dir: string): OverrideContainer {
-  const file = "pnpm-workspace.yaml";
-  if (manager === "pnpm" && existsSync(join(dir, file))) {
-    const raw = readFileSync(join(dir, file), "utf8");
+/** A file the person has to correct: shown as one message, not a stack trace. */
+const badFile = (file: string, message: string) => Object.assign(new Error(`${file}: ${message}`), { code: "FOSTER_BAD_FILE" });
+
+const PNPM_WORKSPACE = "pnpm-workspace.yaml";
+
+/** pnpm's major version, from what the project asks for or what installed its node_modules; undefined when neither says. */
+function pnpmMajor(pkg: Json, dir: string): number | undefined {
+  const engine = (pkg.devEngines as Json | undefined)?.packageManager as { name?: unknown; version?: unknown } | undefined;
+  let installed = "";
+  try {
+    installed = readFileSync(join(dir, "node_modules", ".modules.yaml"), "utf8");
+  } catch {
+    // not installed here
+  }
+  const major =
+    /^pnpm@(\d+)/.exec(String(pkg.packageManager ?? ""))?.[1] ??
+    (engine?.name === "pnpm" ? /\d+/.exec(String(engine.version ?? ""))?.[0] : undefined) ??
+    /\bpackageManager"?:\s*"?pnpm@(\d+)/.exec(installed)?.[1];
+  return major === undefined ? undefined : Number(major);
+}
+
+/**
+ * Where the manager reads overrides. pnpm moved them: up to 10.4 only package.json counts; from 10.5
+ * pnpm-workspace.yaml counts too, unless package.json has overrides or resolutions; from 11 only
+ * pnpm-workspace.yaml does.
+ */
+function overrideContainers(pkg: Json, manager: NodeManager, dir: string): OverrideContainer[] {
+  if (manager !== "pnpm") return [manifestOverrides(pkg, manager)];
+  const major = pnpmMajor(pkg, dir);
+  if (major !== undefined && major >= 11) return [workspaceOverrides(dir, true)!];
+  const workspace = major !== undefined && major < 10 ? null : workspaceOverrides(dir, false);
+  const note = major === undefined ? `pnpm 11 and later read this only from overrides in ${PNPM_WORKSPACE}: add it there if you use one` : undefined;
+  if (!workspace) return [{ ...manifestOverrides(pkg, manager), note }];
+  const filled = (v: unknown) => typeof v === "object" && v !== null && Object.keys(v).length > 0;
+  return filled((pkg.pnpm as Json | undefined)?.overrides) || filled(pkg.resolutions) ? [workspace, manifestOverrides(pkg, manager)] : [workspace];
+}
+
+/** The `overrides` of pnpm-workspace.yaml; null when it has none, unless `create` is set. */
+function workspaceOverrides(dir: string, create: boolean): OverrideContainer | null {
+  const file = PNPM_WORKSPACE;
+  if (create || existsSync(join(dir, file))) {
+    const raw = existsSync(join(dir, file)) ? readFileSync(join(dir, file), "utf8") : "";
     const original = raw.replace(/^\uFEFF/, "");
     const doc = parseDocument(original, { merge: true });
-    if (doc.errors.length) throw new Error(`${file}: ${doc.errors[0]!.message}`);
+    if (doc.errors.length) throw badFile(file, doc.errors[0]!.message);
     // pnpm reads resolved YAML values, including aliases and merge keys.
     const configuration = () => {
       try {
         return doc.toJS({ mapAsMap: true });
       } catch (error) {
-        throw new Error(`${file}: ${error instanceof Error ? error.message : String(error)}`);
+        throw badFile(file, error instanceof Error ? error.message : String(error));
       }
     };
     const config = configuration();
-    if (config instanceof Map && config.has("overrides")) {
+    if (create || (config instanceof Map && config.has("overrides"))) {
+      if (config !== null && !(config instanceof Map)) throw badFile(file, "must be a mapping");
       const effectiveOverrides = (): Map<unknown, unknown> => {
-        const values = configuration().get("overrides");
-        if (!(values instanceof Map)) throw new Error(`${file}: overrides must be a mapping`);
+        // an empty "overrides:" (every entry commented out) is null
+        const values = configuration()?.get("overrides") ?? new Map();
+        if (!(values instanceof Map)) throw badFile(file, "overrides must be a mapping");
         return values;
       };
       effectiveOverrides();
@@ -80,7 +121,7 @@ function overrideContainer(pkg: Json, manager: NodeManager, dir: string): Overri
           const node = isAlias(pair.key) ? pair.key.resolve(doc) : pair.key;
           return (isScalar(node) ? node.value : node) === key;
         }) ?? [];
-        if (matches.length > 1) throw new Error(`${file}: duplicate override ${key}`);
+        if (matches.length > 1) throw badFile(file, `duplicate override ${key}`);
         return matches[0]?.key ?? key;
       };
       const rootKey = keyNode(isMap(doc.contents) ? doc.contents : undefined, "overrides");
@@ -100,14 +141,14 @@ function overrideContainer(pkg: Json, manager: NodeManager, dir: string): Overri
           const values = effectiveOverrides();
           if (!values.has(key)) return undefined;
           const value = values.get(key);
-          if (typeof value !== "string") throw new Error(`${file}: override ${key} must be a string`);
+          if (typeof value !== "string") throw badFile(file, `override ${key} must be a string`);
           return value;
         },
         set: (key, value) => {
           if (!overrides) {
             // Materialise inherited values locally, leaving defaults and their other consumers intact.
             overrides = doc.createNode(effectiveOverrides());
-            if (isAlias(source)) {
+            if (isAlias(source) || isScalar(source)) {
               overrides.comment = source.comment;
               overrides.commentBefore = source.commentBefore;
               overrides.spaceBefore = source.spaceBefore;
@@ -119,7 +160,7 @@ function overrideContainer(pkg: Json, manager: NodeManager, dir: string): Overri
           // Editing an anchor also changes its aliases, possibly outside overrides.
           visit(doc, (_, alias) => {
             if (isAlias(alias) && (alias.resolve(doc) === overrides || (node && alias.resolve(doc) === node))) {
-              throw new Error(`${file}: override ${key} uses a shared YAML anchor; edit it manually`);
+              throw badFile(file, `override ${key} uses a shared YAML anchor; edit it manually`);
             }
           });
           if (isAlias(node)) {
@@ -133,7 +174,7 @@ function overrideContainer(pkg: Json, manager: NodeManager, dir: string): Overri
         stringify: () => {
           const indent = original.match(/^( +)\S/m)?.[1]?.length ?? 2;
           let out = doc.toString({ indent, indentSeq: !/^- /m.test(original), lineWidth: 0, flowCollectionPadding });
-          if (!original.endsWith("\n")) out = out.replace(/\n$/, "");
+          if (original && !original.endsWith("\n")) out = out.replace(/\n$/, "");
           if (original.includes("\r\n")) out = out.replace(/\n/g, "\r\n");
           return (raw.startsWith("\uFEFF") ? "\uFEFF" : "") + out;
         },
@@ -141,20 +182,18 @@ function overrideContainer(pkg: Json, manager: NodeManager, dir: string): Overri
     }
   }
 
-  let field: string;
-  let obj: Json;
-  if (manager === "pnpm") {
-    const pnpm = (pkg.pnpm ??= {}) as Json;
-    field = "pnpm.overrides";
-    obj = (pnpm.overrides ??= {}) as Json;
-  } else {
-    field = manager === "yarn" ? "resolutions" : "overrides";
-    obj = (pkg[field] ??= {}) as Json;
-  }
+  return null;
+}
+
+function manifestOverrides(pkg: Json, manager: NodeManager): OverrideContainer {
+  const parent = () => (manager === "pnpm" ? ((pkg.pnpm ??= {}) as Json) : pkg);
+  const name = manager === "yarn" ? "resolutions" : "overrides";
+  const current = () => ((manager === "pnpm" ? (pkg.pnpm as Json | undefined) : pkg)?.[name] ?? {}) as Json;
   return {
-    field,
-    get: (key) => obj[key],
+    field: manager === "pnpm" ? "pnpm.overrides" : name,
+    get: (key) => current()[key],
     set: (key, value) => {
+      const obj = (parent()[name] ??= {}) as Json;
       const existing = obj[key];
       if (typeof existing === "object" && existing !== null) {
         // npm nested override: keep the child overrides, replace only the package itself.
@@ -195,7 +234,12 @@ export function applyFixes(dirInput: string, findings: Finding[], opts: FixOptio
   const raw = readFileSync(pkgPath, "utf8");
   const hasBom = raw.charCodeAt(0) === 0xfeff;
   const original = hasBom ? raw.slice(1) : raw;
-  const pkg = JSON.parse(original) as Json;
+  let pkg: Json;
+  try {
+    pkg = JSON.parse(original) as Json;
+  } catch (err) {
+    throw badFile("package.json", (err as Error).message);
+  }
 
   // Every installed version of every npm package, so an override never reaches a copy that is not affected.
   const installed = new Map<string, Set<string>>();
@@ -215,7 +259,7 @@ export function applyFixes(dirInput: string, findings: Finding[], opts: FixOptio
   }
 
   // Resolve the override destination only if a transitive fix needs it. Direct fixes stay in package.json.
-  let overrides: OverrideContainer | undefined;
+  let containers: OverrideContainer[] | undefined;
 
   for (const [name, group] of byName) {
     for (const f of group) {
@@ -239,9 +283,7 @@ export function applyFixes(dirInput: string, findings: Finding[], opts: FixOptio
         continue;
       }
 
-      overrides ??= overrideContainer(pkg, manager, dir);
-      const { field, file } = overrides;
-      const location = file ? { file } : {};
+      containers ??= overrideContainers(pkg, manager, dir);
       let key = `${name}@${version}`;
       if (manager === "yarn") {
         // Yarn resolutions cannot target one resolved version, so only override when every installed copy is affected.
@@ -253,15 +295,19 @@ export function applyFixes(dirInput: string, findings: Finding[], opts: FixOptio
         }
         key = name;
       }
-      const existing = overrides.get(key);
-      const existingValue = typeof existing === "object" && existing !== null ? (existing as Record<string, string>)["."] : (existing as string | undefined);
-      if (existingValue === target) continue;
-      if (existing !== undefined && !opts.force) {
-        result.changes.push({ package: name, field, ...location, key, from: existingValue ?? JSON.stringify(existing), to: target, applied: false, note: "existing override kept; rerun with --force to replace it" });
-        continue;
+      for (const overrides of containers) {
+        const { field, file, note } = overrides;
+        const location = file ? { file } : {};
+        const existing = overrides.get(key);
+        const existingValue = typeof existing === "object" && existing !== null ? (existing as Record<string, string>)["."] : (existing as string | undefined);
+        if (existingValue === target) continue;
+        if (existing !== undefined && !opts.force) {
+          result.changes.push({ package: name, field, ...location, key, from: existingValue ?? JSON.stringify(existing), to: target, applied: false, note: "existing override kept; rerun with --force to replace it" });
+          continue;
+        }
+        overrides.set(key, target);
+        result.changes.push({ package: name, field, ...location, key, from: existingValue, to: target, applied: true, ...(note ? { note } : {}) });
       }
-      overrides.set(key, target);
-      result.changes.push({ package: name, field, ...location, key, from: existingValue, to: target, applied: true });
       if (manager === "yarn") break; // one name-level resolution covers every copy
     }
   }
@@ -271,7 +317,7 @@ export function applyFixes(dirInput: string, findings: Finding[], opts: FixOptio
     // Serialise every changed document before writing, so a YAML error cannot leave a partial fix.
     const writes = [...files].map((file) => [
       join(dir, file),
-      file === "package.json" ? (hasBom ? "﻿" : "") + stringifyLike(original, pkg) : overrides!.stringify!(),
+      file === "package.json" ? (hasBom ? "﻿" : "") + stringifyLike(original, pkg) : containers!.find((c) => c.file === file)!.stringify!(),
     ] as const);
     for (const [path, content] of writes) writeFileSync(path, content);
     result.written = true;

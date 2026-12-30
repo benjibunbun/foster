@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { basename, dirname } from "node:path";
 import { ECOSYSTEMS, type Ecosystem } from "./types.js";
 import { findAllowFile, normalizeName } from "./allow.js";
 
@@ -9,7 +10,7 @@ import { findAllowFile, normalizeName } from "./allow.js";
  *   { "ignore": [{ "package": "elliptic", "advisory": "GHSA-848j-6mx2-7j84", "reason": "only in tests", "until": "2027-06-01" }] }
  *
  * The file arrives with whatever repository was cloned, or with a pull request, so an entry names one
- * package and one advisory, known malware cannot be ignored, and every report lists what was.
+ * package and one advisory, known malware cannot be ignored, and the text, markdown and JSON reports list what was.
  */
 export interface IgnoreRule {
   ecosystem: Ecosystem | null;
@@ -34,16 +35,43 @@ function parseEntry(entry: unknown): IgnoreRule | null {
   if (e.reason !== undefined && typeof e.reason !== "string") return null;
   const m = /^([a-z]+):(.+)$/.exec(e.package);
   const ecosystem = m && ECOSYSTEMS.includes(m[1] as Ecosystem) ? (m[1] as Ecosystem) : null;
-  return { ecosystem, name: ecosystem ? m![2]! : e.package, advisory: e.advisory, reason: oneLine(e.reason ?? "") || undefined, until: e.until };
+  const name = ecosystem ? m![2]! : e.package;
+  if (name.lastIndexOf("@") > 0) return null; // "ip@2.0.1", as reports print it, would never match
+  return { ecosystem, name, advisory: e.advisory, reason: oneLine(e.reason ?? "") || undefined, until: e.until };
 }
 
-/** The entries that count today. A file or entry that cannot be used is left out, with a warning. */
-export function loadIgnoreRules(dir: string, warnings: string[], now = new Date()): IgnoreRule[] {
+/** At most five, then how many more: a file with thousands of entries must not drown the report. */
+export const firstFew = (list: (string | number)[]) => list.slice(0, 5).join(", ") + (list.length > 5 ? ` and ${list.length - 5} more` : "");
+
+/**
+ * The entries that count today. A file or entry that cannot be used is left out, with a warning.
+ * With `since`, entries the change adds are named too: they may accept what is already installed, which a
+ * report about new dependencies does not show.
+ */
+export function loadIgnoreRules(dir: string, warnings: string[], now = new Date(), since?: { ref: string; read: (dir: string, file: string) => { text: string | null; error?: string } }): IgnoreRule[] {
   const file = findAllowFile(dir);
   if (!file) return [];
+  let text = "";
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    // a folder or an unreadable file: not valid JSON either
+  }
+  const rules = parseRules(text, warnings, now);
+  const old = since && rules.length ? since.read(dirname(file), basename(file)) : undefined;
+  if (since && old && !old.error) {
+    const key = (r: IgnoreRule) => JSON.stringify([r.ecosystem, r.name, r.advisory, r.until]);
+    const before = new Set(parseRules(old.text ?? "{}", [], now).map(key));
+    const added = rules.filter((r) => !before.has(key(r)));
+    if (added.length) warnings.push(`.foster.json: ${added.length} ignore ${added.length === 1 ? "entry" : "entries"} added or changed since ${since.ref.slice(0, 12)}: ${firstFew(added.map((r) => `\`${r.name}\` \`${r.advisory}\``))}`);
+  }
+  return rules;
+}
+
+function parseRules(text: string, warnings: string[], now: Date): IgnoreRule[] {
   let list: unknown;
   try {
-    list = (JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as { ignore?: unknown } | null)?.ignore;
+    list = (JSON.parse(text.replace(/^\uFEFF/, "")) as { ignore?: unknown } | null)?.ignore;
   } catch {
     warnings.push(".foster.json could not be read (is it valid JSON?): nothing is ignored");
     return [];
@@ -54,13 +82,18 @@ export function loadIgnoreRules(dir: string, warnings: string[], now = new Date(
     return [];
   }
   const today = now.toISOString().slice(0, 10);
-  return list.flatMap((entry, i) => {
+  const unusable: number[] = [];
+  const ended: string[] = [];
+  const rules: IgnoreRule[] = [];
+  list.forEach((entry, i) => {
     const rule = parseEntry(entry);
-    if (!rule) warnings.push(`.foster.json: ignore entry ${i + 1} is not used. It needs "package" (one name) and "advisory" (one id); "until" is a date like 2027-06-01`);
-    else if (rule.until && rule.until < today) warnings.push(`.foster.json: ignore entry ${i + 1} (\`${rule.name}\`, ${rule.advisory}) ended on ${rule.until} and is not used any more`);
-    else return [rule];
-    return [];
+    if (!rule) unusable.push(i + 1);
+    else if (rule.until && rule.until < today) ended.push(`\`${rule.name}\` \`${rule.advisory}\` on ${rule.until}`);
+    else rules.push(rule);
   });
+  if (unusable.length) warnings.push(`.foster.json: not used: ignore entry ${firstFew(unusable)}. An entry needs "package" (one name, without a version) and "advisory" (one id); "until" is a date like 2027-06-01`);
+  if (ended.length) warnings.push(`.foster.json: ignore entries that ended and are not used any more: ${firstFew(ended)}`);
+  return rules;
 }
 
 export function findIgnoreRule(rules: IgnoreRule[], ecosystem: Ecosystem, name: string, advisory: string): IgnoreRule | undefined {

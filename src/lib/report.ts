@@ -79,6 +79,8 @@ export function ignoredLines(result: ScanResult, markdown = false): string[] {
   ];
 }
 
+const quietClaim = (result: ScanResult) => (result.ignored ? "no known vulnerability besides the ignored ones" : "no known vulnerability today");
+
 export function formatText(result: ScanResult, color = false, showAll = false): string {
   const c = (code: number, s: string) => (color ? `\x1b[${code}m${s}\x1b[0m` : s);
   const lines: string[] = [];
@@ -126,7 +128,7 @@ export function formatText(result: ScanResult, color = false, showAll = false): 
   if (!showAll && quiet.length > 0) {
     const direct = quiet.filter((f) => f.dependency.direct);
     const transitive = quiet.filter((f) => !f.dependency.direct);
-    lines.push(c(90, `ORPHANED       ${quiet.length} widely used dependencies nobody maintains, with no known vulnerability today`));
+    lines.push(c(90, `ORPHANED       ${quiet.length} widely used dependencies nobody maintains, with ${quietClaim(result)}`));
     if (direct.length) lines.push(c(90, `               ${direct.length} you depend on directly: ${nameList(direct)}`));
     if (transitive.length) {
       const top = topVia(transitive);
@@ -168,7 +170,7 @@ export function formatMarkdown(result: ScanResult): string {
       const collapse = kind === "orphaned";
       const direct = group.filter((f) => f.dependency.direct).length;
       const count = direct < group.length ? `${group.length}: ${direct} direct, ${group.length - direct} transitive` : `${group.length}`;
-      if (collapse) out.push(`<details><summary><b>${KIND_TITLE[kind]} (${count})</b>: no known vulnerability today</summary>`, "");
+      if (collapse) out.push(`<details><summary><b>${KIND_TITLE[kind]} (${count})</b>: ${quietClaim(result)}</summary>`, "");
       else out.push(`### ${KIND_TITLE[kind]} (${count})`, "");
       out.push("| Package | Severity | Maintenance | Advisories | Action |", "|---|---|---|---|---|");
       for (const f of group) {
@@ -200,9 +202,9 @@ export function formatMarkdown(result: ScanResult): string {
   return out.join("\n");
 }
 
-export function formatFix(result: FixResult, installCmd: string): string {
+export function formatFix(result: FixResult, installCmd: string, ignoring = false): string {
   const lines: string[] = [];
-  if (result.changes.length === 0 && result.skipped.length === 0) return "Nothing to fix: no released drop-in patch matches your dependencies.";
+  if (result.changes.length === 0 && result.skipped.length === 0) return `Nothing to fix: no released drop-in patch ${ignoring ? "is left after what .foster.json ignores" : "matches your dependencies"}.`;
   for (const ch of result.changes) {
     const verb = ch.applied ? (result.written ? "updated" : "would update") : "kept";
     lines.push(`${verb} ${ch.file ? `${ch.file} ` : ""}${ch.field}["${ch.key}"]: ${ch.from ?? "(none)"} → ${ch.to}${ch.note ? `  (${ch.note})` : ""}`);

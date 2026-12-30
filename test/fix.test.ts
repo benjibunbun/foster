@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -237,6 +237,48 @@ describe("pnpm workspace overrides", () => {
     expect(text(dir, workspaceFile)).toBe(yaml);
   });
 
+  it.each(["overrides:\n", "overrides: ~\n", "packages:\n  - .\noverrides:\n  # foo: ^1.0.0\nonlyBuiltDependencies: []\n"])("fills an empty overrides field and keeps its comments: %s", (yaml) => {
+    const dir = workspace(yaml);
+    applyFixes(dir, [finding()]);
+    expect(parse(text(dir, workspaceFile)).overrides).toEqual({ "ip@2.0.1": target });
+    if (yaml.includes("#")) expect(text(dir, workspaceFile)).toContain("# foo: ^1.0.0");
+    expect(read(dir)).toEqual({ name: "x" });
+  });
+
+  it("writes package.json too when its overrides hide the workspace's (pnpm 10)", () => {
+    for (const pkg of [{ pnpm: { overrides: { foo: "1.1.9" } } }, { resolutions: { foo: "1.1.9" } }]) {
+      const dir = workspace("overrides:\n  bar: ^1.0.0\n", pkg);
+      applyFixes(dir, [finding()]);
+      expect(parse(text(dir, workspaceFile)).overrides).toEqual({ bar: "^1.0.0", "ip@2.0.1": target });
+      expect(read(dir).pnpm.overrides["ip@2.0.1"]).toBe(target);
+    }
+  });
+
+  it("follows the pnpm version the project names or was installed with", () => {
+    const pnpm = (pkg: object, yaml?: string, installedBy?: string) => {
+      const dir = project({ name: "x", ...pkg }, "pnpm-lock.yaml");
+      if (yaml !== undefined) writeFileSync(join(dir, workspaceFile), yaml);
+      if (installedBy) {
+        mkdirSync(join(dir, "node_modules"));
+        writeFileSync(join(dir, "node_modules", ".modules.yaml"), installedBy);
+      }
+      const result = applyFixes(dir, [finding()]);
+      return { files: result.changes.map((c) => c.file ?? "package.json"), note: result.changes[0]?.note, dir };
+    };
+    // from 11 on, only pnpm-workspace.yaml counts: the field, or the file, is created
+    const created = pnpm({ packageManager: "pnpm@12.31.0+sha512.abc", pnpm: { overrides: { foo: "1" } } });
+    expect(created.files).toEqual([workspaceFile]);
+    expect(text(created.dir, workspaceFile)).toBe(`overrides:\n  ip@2.0.1: ${target}\n`);
+    const added = pnpm({ devEngines: { packageManager: { name: "pnpm", version: "^11.0.0" } } }, "# apps\npackages:\n  - apps/*\n");
+    expect(text(added.dir, workspaceFile)).toBe(`# apps\npackages:\n  - apps/*\noverrides:\n  ip@2.0.1: ${target}\n`);
+    expect(pnpm({}, undefined, '{\n  "packageManager": "pnpm@11.29.1"\n}').files).toEqual([workspaceFile]);
+    // before 10 it does not count at all
+    expect(pnpm({ packageManager: "pnpm@9.15.9" }, "overrides:\n").files).toEqual(["package.json"]);
+    expect(pnpm({}, undefined, "packageManager: pnpm@10.34.10\n")).toMatchObject({ files: ["package.json"], note: undefined });
+    // unknown: package.json as before, and the report says what pnpm 11 needs
+    expect(pnpm({})).toMatchObject({ files: ["package.json"], note: expect.stringContaining("pnpm 11 and later") });
+  });
+
   it("writes direct and transitive fixes to their respective files", () => {
     const yaml = "overrides:\n  unrelated: ^1.0.0\n";
     const dir = workspace(yaml, { name: "x", dependencies: { direct: "^2.0.0", ip: "^3.0.0" } });
@@ -279,7 +321,7 @@ describe("pnpm workspace overrides", () => {
   it.each(["overrides: [", "overrides: []\n", "overrides: old\n", "overrides: {}\noverrides: {}\n"])("rejects invalid workspace configuration before writing either file: %s", (yaml) => {
     const dir = workspace(yaml, { dependencies: { direct: "^2.0.0" } });
     const pkgBefore = text(dir, "package.json");
-    expect(() => applyFixes(dir, [finding({ name: "direct", direct: true }), finding()])).toThrow(/pnpm-workspace.yaml/);
+    expect(() => applyFixes(dir, [finding({ name: "direct", direct: true }), finding()])).toThrow(expect.objectContaining({ code: "FOSTER_BAD_FILE", message: expect.stringContaining("pnpm-workspace.yaml") }));
     expect(text(dir, workspaceFile)).toBe(yaml);
     expect(text(dir, "package.json")).toBe(pkgBefore);
   });

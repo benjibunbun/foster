@@ -114,7 +114,9 @@ export async function scanProject(dirInput: string, opts: ScanOptions = {}): Pro
   }
   const deps = [...merged.values()];
   const ignored: IgnoredAdvisory[] = [];
-  const findings = await analyzeDependencies(deps, { ...opts, ignore: opts.ignore ?? loadIgnoreRules(dir, warnings) }, warnings, ignored);
+  const since = opts.since ? { ref: opts.since, read: (d: string, file: string) => lockfileAt(d, file, opts.since!) } : undefined;
+  const ignore = opts.ignore ?? loadIgnoreRules(dir, warnings, new Date(), since);
+  const findings = await analyzeDependencies(deps, { ...opts, ignore }, warnings, ignored);
   return {
     dir,
     scannedAt: new Date().toISOString(),
@@ -210,6 +212,8 @@ export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions 
     dep: Dependency;
     vulns: VulnForDependency[];
     record?: OrphanRecord;
+    /** Has an advisory without a fix, ignored or not: its maintenance status matters to the other findings. */
+    unfixed: boolean;
   }
   const pending: Pending[] = deps.map((dep, i) => {
     const vulns: VulnForDependency[] = [];
@@ -220,7 +224,9 @@ export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions 
       vulns.push(d);
     }
     // from git or a URL: the registry's advisories and status describe another artefact. Known malware stays.
-    if (dep.external) return { dep, vulns: vulns.filter((v) => v.isMalware), record: undefined };
+    const counted = dep.external ? vulns.filter((v) => v.isMalware) : vulns;
+    const unfixed = counted.some((v) => v.fixedVersions.length === 0);
+    if (dep.external) return { dep, vulns: counted, record: undefined, unfixed };
     const record = index.get(indexKey(dep.ecosystem, dep.name));
     // Offline, fall back to the index's own list of unpatched advisories for this package.
     if (opts.offline && record) {
@@ -229,12 +235,12 @@ export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions 
       }
     }
     // malware is never ignored, whatever the project's file says
-    return { dep, vulns: vulns.filter((v) => v.isMalware || !isIgnored(dep, v.advisory.id, v.advisory.severity)), record };
+    return { dep, vulns: vulns.filter((v) => v.isMalware || !isIgnored(dep, v.advisory.id, v.advisory.severity)), record, unfixed };
   });
 
   // 3. Live maintenance lookups for vulnerable packages the index does not cover.
   if (!opts.offline && opts.deep !== false) {
-    const needLookup = pending.filter((p) => p.vulns.some((v) => v.fixedVersions.length === 0) && !p.record);
+    const needLookup = pending.filter((p) => p.unfixed && !p.record);
     const unique = [...new Map(needLookup.map((p) => [indexKey(p.dep.ecosystem, p.dep.name), p.dep])).values()].slice(0, opts.deepLimit ?? 50);
     const looked = new Map<string, OrphanRecord>();
     await mapLimit(unique, 4, async (dep) => {
@@ -284,7 +290,7 @@ export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions 
         unpatched.push(v.advisory);
       }
     }
-    const f = toFinding(p.dep, dedupeAdvisories(unpatched), dedupeAdvisories(fixable), highestVersion(fixes), p.record, registry, opts.includeStaged ?? false, (id) => isIgnored(p.dep, id));
+    const f = toFinding(p.dep, dedupeAdvisories(unpatched), dedupeAdvisories(fixable), highestVersion(fixes), p.record, registry, opts.includeStaged ?? false, (id) => isIgnored(p.dep, id), ignored.some((i) => i.ecosystem === p.dep.ecosystem && i.package === p.dep.name && i.version === p.dep.version));
     if (f) {
       // Where to go next: a maintained replacement, for anything that is not a plain upgrade.
       if (f.kind !== "upgrade-available") f.alternatives = alternativesFor(f.dependency.ecosystem, f.dependency.name);
@@ -309,6 +315,7 @@ function toFinding(
   registry: PatchRegistry,
   includeStaged: boolean,
   isIgnored: (advisory: string) => boolean,
+  hasIgnored: boolean,
 ): Finding | null {
   const status: MaintenanceStatus = record?.status ?? "unknown";
   const found = findPatch(registry, dep, includeStaged);
@@ -360,7 +367,7 @@ function toFinding(
       status: record.status,
       severity: "UNKNOWN",
       advisories: [],
-      message: `${label}: widely used but ${record.status} (${record.reasons.join("; ")}). No known vulnerability today.`,
+      message: `${label}: widely used but ${record.status} (${record.reasons.join("; ")}). No known vulnerability today${hasIgnored || found ? " besides what .foster.json ignores" : ""}.`,
     };
   }
   return null;

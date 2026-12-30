@@ -54,6 +54,8 @@ runs:
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: "22"
+        # only npx runs here; the default looks for a lockfile at the repository's root and fails without one
+        package-manager-cache: false
 
     - id: scan
       shell: bash

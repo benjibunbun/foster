@@ -180,7 +180,8 @@ async function main(argv: string[]): Promise<number> {
       const dir = arg ?? ".";
       const scan = await scanProject(dir, { offline: values.offline, includeStaged: values["include-staged"] });
       const result = applyFixes(dir, scan.findings, { dryRun: values["dry-run"], force: values.force });
-      console.log(formatFix(result, installCommand(result.manager)));
+      for (const w of scan.warnings) if (w.startsWith(".foster.json")) console.log(`warning: ${w}`);
+      console.log(formatFix(result, installCommand(result.manager), Boolean(scan.ignored)));
       if (scan.ignored) console.log(["", ...ignoredLines(scan)].join("\n"));
       return 0;
     }
@@ -338,7 +339,7 @@ main(process.argv.slice(2)).then(
   },
   (err: unknown) => {
     const code = (err as { code?: string }).code;
-    if (err instanceof UsageError || code?.startsWith("ERR_PARSE_ARGS") || code === "FOSTER_NO_DIR" || code === "ENOENT") {
+    if (err instanceof UsageError || code?.startsWith("ERR_PARSE_ARGS") || code === "FOSTER_NO_DIR" || code === "FOSTER_BAD_FILE" || code === "ENOENT") {
       console.error(`foster-oss: ${(err as Error).message}`);
       process.exitCode = 2;
     } else {

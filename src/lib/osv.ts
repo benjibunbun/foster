@@ -196,11 +196,27 @@ export const MALWARE_TITLE = /malicious|malware|compromised|hijack|embedded .*(c
 const MALWARE_REPORT =
   /\b(embedded )?(malicious (code|package|version|release|payload)s?|malware|protestware) in\b|\bis (a )?malware\b|\bcontain(s|ed)? (a )?(malware|malicious (code|crypto ?miner|payload|version))\b|^malware\b|\bcompromised (package|version|release)s?\b|\bmalicious (version|release)s? (caus|of|with|publish)/i;
 
+/** How older PyPI and crates.io records say that the whole package was malware. PyPI's often have no summary, only details. */
+const MALWARE_PACKAGE = /^`[\w-]+` was removed from crates\.io (for|due to) [\w ]*\bmalicious (code|dependency)\b|^malicious package\.|\btyposquatting malware\b|\bexfiltrates\b.{0,60}\bhard-?coded\b/i;
+
+/** The same for some releases of a real package. */
+const BACKDOORED_RELEASE =
+  /^(?!.*without this backdoor).*(\bcode([- ](execution|injection))? backdoor\b|^backdoor in [\w.-]+$|\bcompromised, malicious releases? made\b|\bwas taken over via user account compromise\b|\bcredential-stealing code\b|\bcontaining malware\b|\bwas removed from crates\.io (for|due to) [\w ]*\bmalicious (code|dependency)\b)/i;
+
+/**
+ * Does the record say where the malicious releases end? PyPI's records of hijacked releases often do not
+ * (deep-translator: everything since 1.8.5), and would make every later, clean release malware.
+ */
+const isBounded = (v: Pick<OsvVuln, "affected">) =>
+  (v.affected ?? []).every((a) => (a.ranges ?? []).every((r) => r.events?.at(-1)?.introduced === undefined));
+
 /** Is this OSV record a malware report (a malicious package or a hijacked release) rather than a vulnerability? */
-export function isMalwareRecord(v: Pick<OsvVuln, "id" | "aliases" | "summary"> & { database_specific?: OsvVuln["database_specific"] }): boolean {
+export function isMalwareRecord(v: Pick<OsvVuln, "id" | "aliases" | "summary" | "details" | "affected"> & { database_specific?: OsvVuln["database_specific"] }): boolean {
   // CWE-506: Embedded Malicious Code
   if (v.database_specific?.cwe_ids?.includes("CWE-506")) return true;
-  return v.id.startsWith("MAL-") || (v.aliases ?? []).some((a) => a.startsWith("MAL-")) || MALWARE_REPORT.test(v.summary ?? "");
+  if (v.id.startsWith("MAL-") || (v.aliases ?? []).some((a) => a.startsWith("MAL-")) || MALWARE_REPORT.test(v.summary ?? "")) return true;
+  const text = v.summary || (v.details ?? "").trim().split("\n")[0]!;
+  return MALWARE_PACKAGE.test(text) || (BACKDOORED_RELEASE.test(text) && isBounded(v));
 }
 
 export interface MalwareReport {
