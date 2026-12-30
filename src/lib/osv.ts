@@ -1,5 +1,5 @@
 import { normalizeSeverity } from "./classify.js";
-import { fetchJson, mapLimit } from "./http.js";
+import { fetchJson, type FetchJsonOptions, mapLimit } from "./http.js";
 import type { AdvisorySummary, Dependency, Ecosystem, Severity } from "./types.js";
 
 const OSV = "https://api.osv.dev/v1";
@@ -58,14 +58,17 @@ export interface VulnForDependency {
   isMalware: boolean;
 }
 
-/** Control characters, spaces, backticks, pipes and brackets are in no registry's names or versions. */
-export const plainText = (s: string, maxBytes: number): boolean => Buffer.byteLength(s) <= maxBytes && /^[^\s`|<>[\]\p{Cc}\p{Cf}\p{Cs}]+$/u.test(s);
+/** Control characters, spaces, quotes, backslashes, pipes and brackets are in no registry's names or versions. */
+export const plainText = (s: string, maxBytes: number): boolean => Buffer.byteLength(s) <= maxBytes && /^[^\s`"'\\|<>[\]\p{Cc}\p{Cf}\p{Cs}]+$/u.test(s);
+
+/** "^7.0.2", "~> 1.0", "4.x": which version that installs is not known. */
+export const isRange = (version: string): boolean => /[\^~<>=*,\s]|(^|\.)x(\.|$)/i.test(version);
 
 /**
  * Can OSV be asked about this package? A lockfile in a pull request can hold anything, and one entry that OSV refuses
  * (a name over 1,500 bytes) makes it refuse the whole request, and with it the check of every other package.
  */
-export const askable = (d: Dependency): boolean => plainText(d.name, 512) && plainText(d.version, 256);
+export const askable = (d: Dependency): boolean => plainText(d.name, 512) && plainText(d.version, 256) && (d.external || !isRange(d.version));
 
 /** Answers already fetched in this process, per "ecosystem:name@version". */
 const batchCache = new Map<string, string[]>();
@@ -84,7 +87,7 @@ export async function queryBatch(deps: readonly Dependency[]): Promise<string[][
   const missing = [...new Map(deps.filter((d) => askable(d) && !batchCache.has(batchKey(d))).map((d) => [batchKey(d), d])).values()];
   // a monorepo lockfile is several batches: sent together, or guard runs out of time
   const chunks = Array.from({ length: Math.ceil(missing.length / 1000) }, (_, n) => missing.slice(n * 1000, (n + 1) * 1000));
-  await mapLimit(chunks, 4, async (chunk) => {
+  await mapLimit(chunks, 8, async (chunk) => {
     const queries = chunk.map((d) => ({ package: { name: d.name, ecosystem: OSV_ECOSYSTEM[d.ecosystem] }, version: d.version }));
     const ids: string[][] = chunk.map(() => []);
     // Follow next_page_token: a page can be cut short, even empty, and the advisory left out may be the
@@ -109,21 +112,38 @@ export async function queryBatch(deps: readonly Dependency[]): Promise<string[][
 
 const vulnCache = new Map<string, Promise<OsvVuln>>();
 
-export function getVuln(id: string): Promise<OsvVuln> {
+export function getVuln(id: string, options: FetchJsonOptions = {}): Promise<OsvVuln> {
   let p = vulnCache.get(id);
   if (!p) {
-    p = fetchJson<OsvVuln>(`${OSV}/vulns/${encodeURIComponent(id)}`);
+    p = fetchJson<OsvVuln>(`${OSV}/vulns/${encodeURIComponent(id)}`, options);
     vulnCache.set(id, p);
+    p.catch(() => vulnCache.delete(id));
   }
   return p;
 }
 
-/** Fetch full records for a set of ids (deduplicated, limited concurrency). */
-export async function getVulns(ids: Iterable<string>): Promise<Map<string, OsvVuln>> {
-  const unique = [...new Set(ids)];
-  // one small request per advisory; a large lockfile has hundreds
-  const vulns = await mapLimit(unique, 24, (id) => getVuln(id));
-  return new Map(unique.map((id, i) => [id, vulns[i] as OsvVuln]));
+/** One small request per advisory; a large lockfile has hundreds. */
+const DETAIL_REQUESTS = 24;
+
+/**
+ * Fetch full records for a set of ids. A record that OSV does not deliver is left out and goes to `lost`, with the
+ * reason: it must not take the others with it. A malware report is known by its id alone.
+ */
+export async function getVulns(ids: Iterable<string>, lost: Map<string, string> = new Map(), options: FetchJsonOptions = {}): Promise<Map<string, OsvVuln>> {
+  const found = new Map<string, OsvVuln>();
+  let failed = 0;
+  await mapLimit([...new Set(ids)], DETAIL_REQUESTS, async (id) => {
+    try {
+      // a full round without an answer: the rest would only wait as long
+      if (failed >= DETAIL_REQUESTS) throw new Error("OSV does not deliver advisory details");
+      found.set(id, await getVuln(id, options));
+    } catch (err) {
+      failed++;
+      if (id.startsWith("MAL-")) found.set(id, { id, summary: "known malicious package" });
+      else lost.set(id, (err as Error).message);
+    }
+  });
+  return found;
 }
 
 const titleOf = (v: OsvVuln, id: string) => v.summary ?? v.details?.split("\n")[0]?.slice(0, 160) ?? id;
@@ -146,6 +166,7 @@ export function describeForDependency(v: OsvVuln, dep: Dependency, releases?: st
   let betweenLines: string[] | undefined;
   let severity: Severity = normalizeSeverity(v.database_specific?.severity);
   const installed = stripV(dep.version);
+  let open = false;
   for (const aff of affectedFor(v, dep)) {
     if (severity === "UNKNOWN") severity = normalizeSeverity(aff.database_specific?.severity);
     for (const range of releaseRanges(aff)) {
@@ -154,7 +175,17 @@ export function describeForDependency(v: OsvVuln, dep: Dependency, releases?: st
       if (end?.fixed) fixed.push(end.fixed);
       if (end?.last_affected) lastAffected.push(end.last_affected);
       // end === null: the installed version is in an open-ended interval, nothing fixes it on this line.
+      if (end === null) open = true;
     }
+  }
+  // PyPI's records also list versions that lie outside their own ranges (certifi 2019.9.11, range from 2021.5.30):
+  // the release that fixes the range is the way out for those too
+  if (!open && !fixed.length && !lastAffected.length) {
+    const listed = affectedFor(v, dep).filter((aff) => aff.versions?.some((x) => compareVersions(x, installed, dep.ecosystem) === 0));
+    const ends = listed.flatMap((aff) => releaseRanges(aff).flatMap((r) => r.events ?? []));
+    const later = (end?: string) => (end && compareVersions(end, installed, dep.ecosystem) > 0 ? end : []);
+    fixed = ends.flatMap((e) => later(e.fixed));
+    lastAffected = ends.flatMap((e) => later(e.last_affected));
   }
   if (releases && coversMaven(v, dep, dep.version)) {
     const order = (a: string, b: string) => compareVersions(a, b, "maven");
@@ -414,12 +445,13 @@ export interface LockedMalware {
 
 /**
  * Known malware among locked dependencies: one OSV batch query for all of them, then the details
- * of the advisories found (cached), keeping only malware reports.
+ * of the advisories found (cached), keeping only malware reports. `lost`: see getVulns.
  */
-export async function lockfileMalware(deps: Dependency[]): Promise<LockedMalware[]> {
+export async function lockfileMalware(deps: Dependency[], lost?: Map<string, string>): Promise<LockedMalware[]> {
   if (deps.length === 0) return [];
   const ids = await queryBatch(deps);
-  const details = await getVulns(ids.flat());
+  // short: an install is waiting, and what OSV does deliver has to be used before guard's time is up
+  const details = await getVulns(ids.flat(), lost, { timeoutMs: 8_000, retries: 1 });
   const out: LockedMalware[] = [];
   deps.forEach((dep, i) => {
     for (const id of ids[i] ?? []) {

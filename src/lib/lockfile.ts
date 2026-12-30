@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
+import semver from "semver";
 import YAML from "yaml";
 import {
   cargoLockGraph,
@@ -74,11 +75,16 @@ export function isFile(path: string): boolean {
   }
 }
 
-/** Read a text file, dropping a UTF-8 byte order mark (common on Windows) so JSON.parse accepts it. */
-export function readText(path: string): string {
-  const text = readFileSync(path, "utf8");
-  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+/**
+ * UTF-8, or UTF-16 with a byte order mark: what `pip freeze > requirements.txt` writes in Windows PowerShell 5.1.
+ * The mark itself is dropped, so JSON.parse accepts the text.
+ */
+export function decodeText(raw: Uint8Array): string {
+  const encoding = raw[0] === 0xff && raw[1] === 0xfe ? "utf-16le" : raw[0] === 0xfe && raw[1] === 0xff ? "utf-16be" : "utf-8";
+  return new TextDecoder(encoding).decode(raw);
 }
+
+export const readText = (path: string): string => decodeText(readFileSync(path));
 
 /** Names and version ranges listed directly in package.json. */
 export function npmSpecs(dir: string): Record<string, string> {
@@ -234,9 +240,10 @@ export function readDependencies(dir: string, lock: LockfileInfo, textOverride?:
       pairs = parseGradleLock(text);
       break;
   }
-  // a padded version (" 6.1.1") is installed without its spaces, so it is checked without them
-  pairs = pairs.map(([name, version]) => [String(name).trim(), String(version).trim()]);
   const ecosystem = lock.ecosystem;
+  // a padded version (" 6.1.1") is installed without its spaces, and npm reads "=6.1.1" as 6.1.1: checked as such
+  const plain = (version: string) => (ecosystem === "npm" && semver.valid(version, { loose: true })) || version;
+  pairs = pairs.map(([name, version]) => [String(name).trim(), plain(String(version).trim())]);
   const norm = (name: string) => (ecosystem === "pypi" ? normalizePyName(name) : name);
   const declared = direct && direct.size > 0 ? new Set([...direct].map(norm)) : null;
   // Exact roots from the lockfile win over manifest names (they also tell two versions of one name apart).
@@ -269,8 +276,27 @@ export function parseGradleLock(text: string): [string, string][] {
 
 const GIT_SOURCE = /^(git[+:@]|ssh:|github:|gitlab:|bitbucket:)|^https?:\/\/[^"\s]+\.git(#|\?|$)|codeload\.github\.com/i;
 /** A download a registry serves: ".../name/-/name-1.0.0.tgz", or GitHub Packages' ".../download/@scope/…". */
-const REGISTRY_TARBALL = /\/-\/|\/download\/@/;
+const REGISTRY_TARBALL = /\/-\/|\/download\/@|npmmirror\.com\/.+\/download\//;
 const notFromRegistry = (url: string) => GIT_SOURCE.test(url) || (/^https?:\/\//i.test(url) && !REGISTRY_TARBALL.test(url));
+
+/**
+ * The package a registry download address names: ".../name/-/name-1.0.0.tgz" (npmmirror also has "/download/"). npm,
+ * yarn, pnpm and bun install what is at that address, whatever name and version the lockfile writes beside it.
+ */
+export function tarballPackage(url: unknown): [string, string] | null {
+  if (typeof url !== "string") return null;
+  try {
+    const { protocol, host, pathname } = new URL(url, "https://registry.npmjs.org/"); // pnpm accepts a relative address
+    if (!/^https?:$/.test(protocol)) return null;
+    // registries answer to "%6ds" and "//" too
+    const m = /(?:^|\/)((?:@[^/]+\/)?[^/]+)\/(-|download)\/(?:@[^/]+\/)?([^/]+)\.tgz$/i.exec(decodeURIComponent(pathname).replace(/\/{2,}/g, "/"));
+    if (!m || (m[2] !== "-" && !/(^|\.)npmmirror\.com$/.test(host))) return null;
+    const version = semver.valid(m[3]!.slice(m[1]!.split("/").pop()!.length + 1), { loose: true });
+    return version ? [m[1]!, version] : null;
+  } catch {
+    return null; // not an address
+  }
+}
 
 /**
  * The "name@version" pairs of a lockfile that come from git or a plain URL rather than a registry. A
@@ -321,10 +347,13 @@ export function externalEntries(kind: string, text: string): Set<string> {
       close();
     } else if (kind === "pnpm-lock" && /\b(tarball|repo):/.test(text)) {
       const doc = pnpmLockDocument(text) as { packages?: Record<string, { name?: string; version?: string; resolution?: { tarball?: string; repo?: string; type?: string } }> } | null;
-      for (const e of Object.values(doc?.packages ?? {})) {
+      const registry = new Set<string>();
+      for (const [key, e] of Object.entries(doc?.packages ?? {})) {
         const r = e?.resolution;
-        if (e?.name && e.version && r && (r.type === "git" || r.repo || (r.tarball && notFromRegistry(r.tarball)))) out.add(`${e.name}@${e.version}`);
+        const pair = pnpmPackage(key, e)?.join("@");
+        if (pair) (r && (r.type === "git" || r.repo || (r.tarball && notFromRegistry(r.tarball))) ? out : registry).add(pair);
       }
+      for (const pair of registry) out.delete(pair); // the same version from both places: check it like any other
     } else if (kind === "uv-lock" || kind === "poetry-lock") {
       for (const block of text.split(/^\[\[package\]\]\s*$/m).slice(1)) {
         const name = block.match(/^name\s*=\s*"([^"]+)"/m)?.[1];
@@ -341,7 +370,7 @@ export function externalEntries(kind: string, text: string): Set<string> {
 
 /** Poetry's poetry.lock (TOML): [[package]] tables with name and version. */
 export function parsePoetryLock(text: string): [string, string][] {
-  return tomlPackages(text);
+  return packageTables(text).map(({ name, version }) => [name, version]);
 }
 
 /** Pipenv's Pipfile.lock (JSON): "default" and "develop" maps of name → { version: "==1.2.3" }. */
@@ -357,16 +386,25 @@ export function parsePipfileLock(text: string): [string, string][] {
   return out;
 }
 
+/**
+ * The [[package]] tables of a TOML lockfile (uv, Poetry, Cargo), without those of the project itself. These tools write
+ * each the same way; one spelled differently would be skipped without a word, and the package in it with it.
+ */
+function packageTables(text: string): { name: string; version: string; block: string }[] {
+  if (/^(?!\[\[package\]\]\s*$|\[\[?package\.)[ \t]*(\[\[?\s*)?["']?package["']?\s*[\]=.]/m.test(text)) throw new Error("a [[package]] table is not written the way package managers write it");
+  return text.split(/^\[\[package\]\]\s*$/m).slice(1).flatMap((block) => {
+    const [name, version] = ["name", "version"].map((key) => {
+      const value = new RegExp(`^${key}\\s*=\\s*"([^"\\\\]+)"`, "m").exec(block)?.[1];
+      if (!value && (key === "name" || new RegExp(`^\\s*["']?${key}["']?\\s*=`, "m").test(block))) throw new Error(`a [[package]] table without a readable ${key}`);
+      return value;
+    });
+    return name && version ? [{ name, version, block }] : []; // uv leaves out the version of a project whose version is dynamic
+  });
+}
+
 /** Cargo.lock: registry packages only (workspace members and git/path deps have no registry source). */
 export function parseCargoLock(text: string): [string, string][] {
-  const out: [string, string][] = [];
-  for (const block of text.split(/^\[\[package\]\]\s*$/m).slice(1)) {
-    const name = block.match(/^name\s*=\s*"([^"]+)"/m)?.[1];
-    const version = block.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
-    const source = block.match(/^source\s*=\s*"([^"]+)"/m)?.[1];
-    if (name && version && source?.startsWith("registry+")) out.push([name, version]);
-  }
-  return out;
+  return packageTables(text).flatMap(({ name, version, block }): [string, string][] => (/^source\s*=\s*"registry\+/m.test(block) ? [[name, version]] : []));
 }
 
 /** Dependency names declared in Cargo.toml ([dependencies], [dev-dependencies], [build-dependencies], target tables). */
@@ -518,17 +556,6 @@ export function directComposerNames(dir: string): Set<string> {
   }
 }
 
-/** Shared reader for TOML lockfiles made of [[package]] tables (poetry.lock). */
-function tomlPackages(text: string): [string, string][] {
-  const out: [string, string][] = [];
-  for (const block of text.split(/^\[\[package\]\]\s*$/m).slice(1)) {
-    const name = block.match(/^name\s*=\s*"([^"]+)"/m)?.[1];
-    const version = block.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
-    if (name && version) out.push([name, version]);
-  }
-  return out;
-}
-
 /** Combine two sightings of the same package version: direct anywhere wins, "via" lists are joined. */
 export function mergeInto(prev: Dependency, d: Dependency): void {
   if (!d.external) delete prev.external; // one copy from the registry: check it as such
@@ -551,24 +578,27 @@ function dedupe(deps: Dependency[]): Dependency[] {
 /** package-lock.json / npm-shrinkwrap.json, lockfileVersion 1, 2 and 3. */
 export function parsePackageLock(text: string): [string, string][] {
   const lock = JSON.parse(text) as {
-    packages?: Record<string, { version?: string; name?: string; link?: boolean }>;
+    packages?: Record<string, { version?: string; name?: string; link?: boolean; resolved?: unknown }>;
     dependencies?: Record<string, LockV1Dep>;
   };
   const out: [string, string][] = [];
   if (lock.packages) {
     for (const [path, entry] of Object.entries(lock.packages)) {
-      if (!path || entry.link || !entry.version) continue;
-      const idx = path.lastIndexOf("node_modules/");
+      if (!path || entry.link) continue;
+      const folder = posix.normalize(path).replace(/\/$/, ""); // to npm, "node_modules/./x/" is node_modules/x
+      const idx = folder.lastIndexOf("node_modules/");
       if (idx === -1) continue; // workspace folder, not an installed package
-      const name = entry.name ?? path.slice(idx + "node_modules/".length);
-      if (entry.version.startsWith("file:") || entry.version.startsWith("link:")) continue;
-      out.push([name, entry.version]);
+      const download = tarballPackage(entry.resolved);
+      if (download) out.push(download);
+      else if (entry.version && !/^(file|link):/.test(entry.version)) out.push([entry.name ?? folder.slice(idx + "node_modules/".length), entry.version]);
     }
     return out;
   }
   const walk = (deps: Record<string, LockV1Dep> | undefined) => {
     for (const [name, d] of Object.entries(deps ?? {})) {
-      if (d.version && !d.version.startsWith("file:")) {
+      const download = tarballPackage(d.resolved) ?? tarballPackage(d.version);
+      if (download) out.push(download);
+      else if (d.version && !d.version.startsWith("file:")) {
         const alias = d.version.match(/^npm:(.+)@([^@]+)$/);
         if (alias?.[1] && alias[2]) out.push([alias[1], alias[2]]);
         else out.push([name, d.version]);
@@ -582,6 +612,7 @@ export function parsePackageLock(text: string): [string, string][] {
 
 interface LockV1Dep {
   version?: string;
+  resolved?: unknown;
   dependencies?: Record<string, LockV1Dep>;
 }
 
@@ -624,6 +655,12 @@ export function parseBunLock(text: string): [string, string][] {
   const out: [string, string][] = [];
   for (const entry of Object.values(doc.packages ?? {})) {
     const id = Array.isArray(entry) && typeof entry[0] === "string" ? entry[0] : null;
+    // the second item is the address, when it is not the usual one; "name@https://…" installs from an address too
+    const download = id ? tarballPackage((entry as unknown[])[1]) ?? tarballPackage(/^.[^@]*@(.*)$/.exec(id)?.[1]) : null;
+    if (download) {
+      out.push(download);
+      continue;
+    }
     const nv = id ? splitNameVersion(id) : null;
     if (!nv || /[:/]/.test(nv[1])) continue; // workspace:, link:, file:, github:… are not registry versions
     out.push(nv);
@@ -637,7 +674,11 @@ export function parseBunLock(text: string): [string, string][] {
  * all documents count, and the last document's say about the project itself.
  */
 export function pnpmLockDocument(text: string): Record<string, unknown> | null {
-  const docs = YAML.parseAllDocuments(text).map((d) => d.toJS() as unknown);
+  const docs = YAML.parseAllDocuments(text, { merge: true }).map((d) => {
+    // merge conflict markers, for one: what is left of such a file is not what pnpm installs
+    if (d.errors.length) throw new Error(d.errors[0]!.message.split("\n")[0]);
+    return d.toJS() as unknown;
+  });
   const objects = docs.filter((d): d is Record<string, unknown> => !!d && typeof d === "object");
   if (objects.length < 2) return objects[0] ?? null;
   const merged: Record<string, unknown> = { ...objects.at(-1)! };
@@ -645,37 +686,61 @@ export function pnpmLockDocument(text: string): Record<string, unknown> | null {
   return merged;
 }
 
+/** The name and version of an entry under "packages" in a pnpm-lock.yaml. */
+function pnpmPackage(rawKey: string, entry?: { name?: string; version?: string }): [string, string] | null {
+  if (entry?.name && entry.version) return [entry.name, entry.version];
+  let key = rawKey.replace(/^\//, "");
+  key = key.replace(/\(.*$/, ""); // peer suffix "(react@18.2.0)"
+  // v9 has the address of a git or URL dependency in the key, and its version beside it
+  const address = /^(.[^@]*)@([a-z][a-z+]*:.*)$/i.exec(key);
+  if (address) return /^(file|link|runtime):/i.test(address[2]!) ? null : [address[1]!, entry?.version ?? address[2]!]; // a folder of the project, or Node itself, is no package
+  key = key.replace(/(\/\d[^/_]*)_.*$/, "$1"); // v5 peer suffix after the version ("/foo/1.0.0_react@18"), never in a name
+  // v5 uses "/name/1.2.3", v6+ uses "/name@1.2.3"
+  let pair = splitNameVersion(key);
+  if (!pair || pair[1].includes("/")) {
+    const slash = key.lastIndexOf("/");
+    if (slash > 0) pair = [key.slice(0, slash), key.slice(slash + 1)];
+  }
+  return pair && /^\d/.test(pair[1]) ? pair : null;
+}
+
 /** pnpm-lock.yaml, lockfile versions 5.x, 6.x and 9.x. */
 export function parsePnpmLock(text: string): [string, string][] {
-  const doc = pnpmLockDocument(text) as { packages?: Record<string, { name?: string; version?: string }> } | null;
+  const doc = pnpmLockDocument(text) as { packages?: Record<string, { name?: string; version?: string; resolution?: { tarball?: unknown } }> } | null;
   const out: [string, string][] = [];
   for (const [rawKey, entry] of Object.entries(doc?.packages ?? {})) {
-    let key = rawKey.replace(/^\//, "");
-    key = key.replace(/\(.*$/, ""); // peer suffix "(react@18.2.0)"
-    key = key.replace(/(\/\d[^/_]*)_.*$/, "$1"); // v5 peer suffix after the version ("/foo/1.0.0_react@18"), never in a name
-    if (entry?.name && entry.version) {
-      out.push([entry.name, entry.version]);
-      continue;
-    }
-    // v5 uses "/name/1.2.3", v6+ uses "/name@1.2.3"
-    let pair = splitNameVersion(key);
-    if (!pair || pair[1].includes("/")) {
-      const slash = key.lastIndexOf("/");
-      if (slash > 0) pair = [key.slice(0, slash), key.slice(slash + 1)];
-    }
-    if (pair && /^\d/.test(pair[1])) out.push(pair);
+    const pair = tarballPackage(entry?.resolution?.tarball) ?? pnpmPackage(rawKey, entry);
+    if (pair) out.push(pair);
   }
   return out;
 }
+
+/** What yarn 2+ writes in "resolution", when that is a package from a registry: what it installs, also when "version" says something else. */
+export function yarnResolution(line: string): { name: string; version: string; url?: string } | null {
+  const m = /^\s+resolution:\s+"?((?:@[^/@"]+\/)?[^@"\s]+)@npm:([^":\s]+)(.*)$/.exec(line);
+  if (!m) return null;
+  const url = /[:&]__archiveUrl=([^"&\s]+)/.exec(m[3]!)?.[1];
+  return { name: m[1]!, version: m[2]!, ...(url ? { url: url.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))) } : {}) };
+}
+
+/** The lines directly under an entry of a yarn.lock, as yarn writes them. */
+const YARN_FIELD = /^ {2}(?:(?!(?:version|resolved|resolution)\b)[A-Za-z]+(?:[: ]|$)|(?:version|resolved|resolution):? "?[^\s\\'">|&*!{[][^\s\\'"]*"?$)/;
 
 /** yarn.lock, both classic (v1) and berry (v2+). */
 export function parseYarnLock(text: string): [string, string][] {
   const out: [string, string][] = [];
   let currentName: string | null = null;
+  let entry: [string, string] | null = null;
+  let afterHeader = false;
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim() || line.startsWith("#")) continue;
-    if (!line.startsWith(" ") && line.endsWith(":")) {
-      currentName = null;
+    // Yarn also reads other spellings of its format (quoted keys, everything on one line). It writes none of them, and
+    // skipping one would hide a package.
+    const known = /^ {2}[^ ]/.test(line) ? YARN_FIELD.test(line) : !afterHeader && /^( {4}|[<=>|]{7}|\? |\S.*:$|:$)/.test(line);
+    if (!known) throw new Error(`not a line that yarn writes: ${line.trim().slice(0, 60)}`);
+    afterHeader = !line.startsWith(" ") && line.endsWith(":");
+    if (afterHeader) {
+      currentName = entry = null;
       const first = line.slice(0, -1).split(",")[0]?.trim().replace(/^"|"$/g, "");
       if (!first || first === "__metadata") continue;
       if (first.includes("@workspace:") || first.includes("@patch:") || first.includes("@link:") || first.includes("@file:")) continue;
@@ -691,35 +756,55 @@ export function parseYarnLock(text: string): [string, string][] {
       }
       continue;
     }
-    const m = line.match(/^\s+version:?\s+"?([^"\s]+)"?/);
-    if (m?.[1] && currentName) {
-      out.push([currentName, m[1]]);
-      currentName = null;
+    const berry = yarnResolution(line);
+    const download = tarballPackage(berry ? berry.url : /^\s+resolved\s+"?([^"\s]+)/.exec(line)?.[1]) ?? (berry && ([berry.name, berry.version] satisfies [string, string]));
+    if (download) {
+      if (entry) [entry[0], entry[1]] = download;
+      else out.push((entry = download));
+      continue;
     }
+    const m = line.match(/^\s+version:?\s+"?([^"\s]+)"?/);
+    if (m?.[1] && currentName && !entry) out.push((entry = [currentName, m[1]]));
   }
   return out;
+}
+
+/**
+ * The options ("-r dev.txt") and requirements ("name==1.0") of a requirements file, read the way pip reads it: a line
+ * that ends in "\" goes on in the next one, unless it is a comment. Throws when the text is in an encoding that hides them.
+ */
+export function requirementLines(text: string): string[] {
+  const coding = text.split("\n", 2).map((l) => /^#.*?coding[:=]\s*([-\w.]+)/.exec(l)?.[1]).find(Boolean);
+  if (text.includes("\0") || (coding && !/^(utf[-_]?8|(us[-_]?)?ascii|latin[-_]?1|iso[-_]?8859[-_]?\d+|(cp|windows[-_]?)125\d)/i.test(coding))) throw new Error("text encoding not supported");
+  const lines: string[] = [];
+  let joined = "";
+  // the line ends of Python's splitlines()
+  for (const line of text.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/)) {
+    const comment = /^\s*#/.test(line);
+    if (line.endsWith("\\") && !comment) {
+      joined += line.replace(/^\\+|\\+$/g, "");
+      continue;
+    }
+    lines.push(comment ? joined : joined + line);
+    joined = "";
+  }
+  lines.push(joined);
+  return lines
+    .map((l) => l.replace(/(^|\s)#.*$/, "").replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .flatMap((l) => (l.startsWith("-") ? l.split(/ (?=-)/) : l.replace(/ -.*$/, "").replace(/^([\w.-]+ ?(?:\[[^\]]*\])?) ?\(([^()]*)\)/, "$1$2")));
 }
 
 /** requirements.txt: only exact pins (name==version) are resolvable without running pip. */
 export function parseRequirements(text: string): [string, string][] {
-  const out: [string, string][] = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.replace(/#.*$/, "").trim();
-    if (!line || line.startsWith("-")) continue;
-    const m = line.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?\s*===?\s*([^\s;,]+)/);
-    if (m?.[1] && m[3]) out.push([m[1], m[3]]);
-  }
-  return out;
+  return requirementLines(text).flatMap((line): [string, string][] => {
+    const m = /^([A-Za-z0-9][A-Za-z0-9._-]*) ?(?:\[[^\]]*\])? ?===? ?([^\s;,*$]+)(?=[ ;,]|$)/.exec(line);
+    return m ? [[m[1]!, m[2]!]] : [];
+  });
 }
 
 /** uv.lock (TOML): read name/version pairs from [[package]] tables. */
 export function parseUvLock(text: string): [string, string][] {
-  const out: [string, string][] = [];
-  for (const block of text.split(/^\[\[package\]\]\s*$/m).slice(1)) {
-    const name = block.match(/^name\s*=\s*"([^"]+)"/m)?.[1];
-    const version = block.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
-    const isLocal = /^source\s*=\s*\{\s*(editable|virtual|directory)\s*=/m.test(block);
-    if (name && version && !isLocal) out.push([name, version]);
-  }
-  return out;
+  const isLocal = /^source\s*=\s*\{\s*(editable|virtual|directory)\s*=/m;
+  return packageTables(text).flatMap(({ name, version, block }): [string, string][] => (isLocal.test(block) ? [] : [[name, version]]));
 }

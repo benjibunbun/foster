@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { checkPackage, newestIfRemoved, versionExists, type CheckResult } from "./check.js";
 import { mapLimit } from "./http.js";
-import { detectLockfiles, directCargoNames, directComposerNames, directPythonNames, readDependencies, type LockfileInfo } from "./lockfile.js";
+import { detectLockfiles, directCargoNames, directComposerNames, directPythonNames, isFile, parseRequirements, readDependencies, readText, requirementLines, type LockfileInfo } from "./lockfile.js";
 import { npmInstallRisk, resolveNpmVersion, type InstallRisk } from "./npmrisk.js";
 import { askable, lockfileMalware, malwareReports, queryBatch, type LockedMalware, type MalwareReport } from "./osv.js";
 import { describeAlternatives } from "./replacements.js";
@@ -38,6 +38,8 @@ export interface RequestedPackage {
    * substitution, names read from stdin (xargs), or a command nested deeper than Foster follows.
    */
   unresolved?: boolean;
+  /** Why it is `unresolved`, when that is something else than the command itself. */
+  why?: string;
   /** The token as written in the command. */
   spec: string;
 }
@@ -273,7 +275,7 @@ const VALUE_FLAGS: Record<string, string[]> = {
     "--index", "--index-url", "--extra-index-url", "--default-index", "--python", "-p", "--group", "--optional", "--package", "-r", "--requirements", "-e",
     "--editable", "--directory", "--project", "--find-links", "-f", "--cache-dir", "--config-file", "--index-strategy", "--keyring-provider",
     "--resolution", "--prerelease", "--exclude-newer", "--link-mode", "--compile-bytecode-timeout", "--extra", "--with", "--with-requirements",
-    "--with-editable", "--from", "-w", "--constraint", "-c", "--override", "--build-constraint", "-b", "--branch", "--tag", "--rev", "--marker", "-m",
+    "--with-editable", "--from", "-w", "--constraint", "--constraints", "-c", "--override", "--overrides", "--build-constraint", "--build-constraints", "-b", "--branch", "--tag", "--rev", "--marker", "-m",
   ],
   poetry: ["--group", "-G", "--source", "--extras", "-E", "--python", "--directory", "-C", "-P", "--project"],
   cargo: [
@@ -357,31 +359,29 @@ function commandStart(args: string[], tool: string): number {
   return -1;
 }
 
-/** A requirement line pinned to one version (name==1.2.3): the lockfile check covers it. */
-const PINNED_REQUIREMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*\s*(\[[^\]]*\])?\s*===?\s*[^\s;,*]+\s*(;.*)?$/;
+/** Options of a requirements file that name no package. */
+const REQUIREMENT_OPTIONS = /^(-i|--index-url|--extra-index-url|--no-index|-f|--find-links|--(no|only|prefer)-binary|--require-hashes|--pre|--trusted-host|--use-feature|--hash|--(global|install)-option|--config-settings?|--process-dependency-links|--(no-)?use-wheel|-Z|--always-unzip|--allow-[a-z-]+)(?=[ =]|$)|^-[if]\S/;
 
-/** The entries of a requirements file: requirements, nested -r files and -e installs. Unreadable files give none. */
-export function requirementEntries(path: string): { kind: "requirement" | "file" | "editable"; value: string }[] {
-  let text: string;
+type RequirementKind = "requirement" | "file" | "constraint" | "editable" | "unknown";
+
+/**
+ * The entries of a requirements file: requirements, nested -r and -c files, -e installs, and "unknown" for an option
+ * that pip may understand and Foster does not. Unreadable files give none: lockedDependencies reports those.
+ */
+export function requirementEntries(path: string): { kind: RequirementKind; value: string }[] {
+  let lines: string[];
   try {
-    text = readFileSync(path, "utf8").replace(/^﻿/, "");
+    lines = requirementLines(readText(path));
   } catch {
     return [];
   }
-  const out: { kind: "requirement" | "file" | "editable"; value: string }[] = [];
-  for (const raw of text.replace(/\\\r?\n/g, "").split(/\r?\n/)) {
-    const line = raw.replace(/(^|\s)#.*$/, "").trim();
-    if (!line) continue;
-    const opt = /^(-r|--requirement|-e|--editable|-c|--constraint)(?:\s*=?\s*)(\S.*)$/.exec(line);
-    if (opt) {
-      if (opt[1] === "-r" || opt[1] === "--requirement") out.push({ kind: "file", value: opt[2]!.trim() });
-      else if (opt[1] === "-e" || opt[1] === "--editable") out.push({ kind: "editable", value: opt[2]!.trim() });
-      continue;
-    }
-    if (line.startsWith("-")) continue; // --index-url, --hash, … : options, not packages
-    out.push({ kind: "requirement", value: line.replace(/\s+--hash[= ]\S+/g, "").trim() });
-  }
-  return out;
+  return lines.flatMap((line): { kind: RequirementKind; value: string }[] => {
+    if (!line.startsWith("-")) return [{ kind: "requirement", value: line }];
+    const opt = /^(-r|--requirement|-e|--editable|-c|--constraint)(?: ?=? ?)(\S.*)$/.exec(line);
+    if (!opt) return REQUIREMENT_OPTIONS.test(line) ? [] : [{ kind: "unknown", value: line }];
+    const kind = ({ r: "file", c: "constraint", e: "editable" } as const)[opt[1]!.replace(/-/g, "")[0] as "r" | "c" | "e"];
+    return [{ kind, value: opt[2]!.replace(/["']/g, "") }];
+  });
 }
 
 const LOCAL_OR_URL = /^(\.{0,2}\/|~\/|[a-zA-Z]:\\|file:|link:|workspace:|git(\+|:)|https?:|github:|gitlab:|bitbucket:|ssh:)|\.(tgz|tar\.gz|whl|zip|gem)$/i;
@@ -999,16 +999,28 @@ export function parseCommand(
     const projectInstall = (p: string) => locked.push({ tool: `pip install ${p}`, dir: resolve(dir, p), ecosystem: "pypi", manifest: true });
     const editable = (e: string) => (REMOTE.test(e) ? add({ ecosystem: "pypi", name: e, remote: true, spec: e }) : localProject(e) ? projectInstall(e) : undefined);
     // a requirements file: pinned lines go to the lockfile check; ranges, unpinned names, URLs and nested -r files are read here
-    const requirements = (tool: string, file: string, seen = new Set<string>()) => {
-      const path = resolve(dir, file);
+    const requirements = (tool: string, file: string, seen = new Set<string>(), from = dir) => {
+      const unread = (what: string, why: string) => add({ ...unresolvedSpec("pypi", `${tool} ${file}`), why: `${tool} ${file}: ${what.replace(/\p{Cc}/gu, "?").slice(0, 100)} ${why}, so what it installs cannot be checked.` });
+      const path = resolve(from, file);
       if (seen.has(path)) return;
+      const nested = seen.size > 0;
       seen.add(path);
+      if (basename(path) === "pyproject.toml") return projectInstall(dirname(path)); // uv takes this too
+      if (/^[a-z]+:\/\//i.test(file) || /\.(toml|cfg|py)$/i.test(file)) return unread("this", "is not a requirements file on this machine");
+      if (nested && !isFile(path)) return unread("this file", "was not found");
       lock(tool, "pypi", undefined, path);
-      for (const entry of requirementEntries(path)) {
-        if (entry.kind === "file") requirements(tool, resolve(dirname(path), entry.value), seen);
-        else if (entry.kind === "editable") editable(entry.value);
-        else if (!PINNED_REQUIREMENT.test(entry.value)) pip(entry.value);
+      for (const { kind, value } of requirementEntries(path)) {
+        if (kind === "file") requirements(tool, value, seen, dirname(path));
+        else if (kind === "constraint") lock(tool, "pypi", undefined, resolve(dirname(path), value));
+        else if (kind === "editable") editable(value);
+        else if (localProject(value)) projectInstall(value);
+        else if (kind === "unknown") unread(`the line "${value}"`, "is one Foster does not understand");
+        else if (!parseRequirements(value).length && !pip(value) && !LOCAL_OR_URL.test(value) && !/[\\/]|^\./.test(value)) unread(`the line "${value}"`, "is one Foster does not understand");
       }
+    };
+    // "-c file" picks the version of what is named: its pins are checked like a requirements file's
+    const constraints = (tool: string, a: string[]) => {
+      for (const file of flagValues(a, "-c", "--constraint", "--constraints")) lock(`${tool} -c`, "pypi", undefined, file);
     };
     // npm ci and --frozen-lockfile / --immutable installs use the lockfile as it is; others may rewrite it
     const frozen = (cmd === "npm" && !!sub && NPM_LOCKED.includes(sub)) || args.some((a) => ["--frozen-lockfile", "--immutable", "--immutable-cache"].includes(a));
@@ -1109,21 +1121,24 @@ export function parseCommand(
       // pip download and pip wheel build source packages, which runs their setup code
       const a = attachedValues(args, ["-r", "-e", "-c"]);
       for (const file of flagValues(a, "-r", "--requirement")) requirements(`${cmd} ${sub} -r`, file);
+      constraints(`${cmd} ${sub}`, a);
       for (const e of flagValues(a, "-e", "--editable")) editable(e);
       for (const p of positional(a, "pip")) (localProject(p) ? projectInstall(p) : pip(p));
     } else if (cmd === "uv" && sub === "pip" && (args[0] === "install" || args[0] === "sync")) {
       const a = attachedValues(args.slice(1), ["-r", "-e", "-c"]);
+      constraints(`uv pip ${args[0]}`, a);
       if (args[0] === "sync") {
         const file = positional(a, "uv")[0];
         if (file) requirements("uv pip sync", file);
       } else {
         for (const file of flagValues(a, "-r", "--requirements", "--requirement")) requirements("uv pip install -r", file);
         for (const e of flagValues(a, "-e", "--editable")) editable(e);
-        positional(a, "uv").forEach(pip);
+        for (const p of positional(a, "uv")) (localProject(p) ? projectInstall(p) : pip(p));
       }
     } else if (cmd === "uv" && sub === "add") {
-      const a = attachedValues(args, ["-r"]);
+      const a = attachedValues(args, ["-r", "-c"]);
       for (const file of flagValues(a, "-r", "--requirements")) requirements("uv add -r", file);
+      constraints("uv add", a);
       positional(a, "uv").forEach(pip);
     } else if (cmd === "uv" && sub === "sync") lock("uv sync", "pypi", flagValue(args, "--directory", "--project"));
     else if (cmd === "uvx" || (cmd === "uv" && sub === "tool" && (args[0] === "run" || args[0] === "install"))) {
@@ -1223,8 +1238,18 @@ export function parseCommand(
   };
 }
 
+/** "npm install x" adds x to what is installed. In a fresh clone it installs everything in the lockfile too. */
+const alreadyInstalled = (install: LockfileInstall): boolean => !!install.named && existsSync(join(install.dir, "node_modules"));
+
+export interface LockedDependencies {
+  files: string[];
+  deps: Dependency[];
+  /** Lockfiles that are there but that Foster cannot read, with the reason: "package-lock.json (Unexpected token …)". */
+  unreadable: string[];
+}
+
 /** The dependencies a lockfile install would put on disk. Empty when no lockfile is there. */
-export function lockedDependencies(install: LockfileInstall): { files: string[]; deps: Dependency[] } {
+export function lockedDependencies(install: LockfileInstall): LockedDependencies {
   const locks: { dir: string; lock: LockfileInfo }[] = install.file
     ? [{ dir: dirname(resolve(install.dir, install.file)), lock: { file: basename(install.file), kind: "requirements", ecosystem: "pypi" } }]
     : detectLockfiles(install.dir)
@@ -1232,15 +1257,17 @@ export function lockedDependencies(install: LockfileInstall): { files: string[];
         .map((lock) => ({ dir: install.dir, lock }));
   const files: string[] = [];
   const deps: Dependency[] = [];
+  const unreadable: string[] = [];
   for (const { dir, lock } of locks) {
+    if (!isFile(join(dir, lock.file))) continue; // missing: the install fails by itself
     try {
-      deps.push(...readDependencies(dir, lock));
+      for (const d of readDependencies(dir, lock)) deps.push(d); // no spread: 125,000 entries are too many arguments
       files.push(lock.file);
-    } catch {
-      // unreadable or missing: nothing to check
+    } catch (err) {
+      unreadable.push(`${lock.file} (${(err as Error).message.replace(/[\p{Cc}\s]+/gu, " ").slice(0, 120)})`);
     }
   }
-  return { files, deps };
+  return { files, deps, unreadable };
 }
 
 // ---------------------------------------------------------------- decisions
@@ -1349,7 +1376,7 @@ export interface GuardProbes {
   /** Resolve an npm range or dist-tag to the version npm would pick. */
   resolveRange: (name: string, range: string, latestKnown: string | null) => Promise<string | undefined>;
   /** Known malware among locked dependencies. */
-  lockfileMalware: (deps: Dependency[]) => Promise<LockedMalware[]>;
+  lockfileMalware: (deps: Dependency[], lost?: Map<string, string>) => Promise<LockedMalware[]>;
   /** Do two packages share a publisher (null when unknown)? Settles look-alikes shaped like family members. */
   samePublisher: (ecosystem: Ecosystem, a: string, b: string) => Promise<boolean | null>;
   /** The registry's newest release when this version was removed from it, else null. */
@@ -1652,6 +1679,9 @@ export function unlocked(pkgs: RequestedPackage[], deps: Dependency[]): Requeste
   });
 }
 
+/** Several times the largest real lockfile. Checking many more takes longer than an install may wait. */
+const MAX_LOCKED = 50_000;
+
 /** At most this many look-alike names in one lockfile are confirmed online. */
 const MAX_LOCK_SUSPECTS = 60;
 
@@ -1690,12 +1720,12 @@ async function lockfileSquats(deps: Dependency[], check: Checker, exists: (e: Ec
 
 async function checkLockfileInstall(
   install: LockfileInstall,
+  { files, deps }: LockedDependencies,
   probe: GuardProbes,
   check: Checker,
   exists: (e: Ecosystem, n: string) => Promise<boolean | null>,
   allow: AllowList | null = null,
 ): Promise<{ verdict: PackageVerdict | null; count: number; projectNote?: string }> {
-  const { files, deps } = lockedDependencies(install);
   if (deps.length === 0) return { verdict: null, count: 0 };
   // names an allow list covers are not suspects (malware is still looked up for every locked package);
   // when the list came with the project, say which names it kept from being looked at
@@ -1706,14 +1736,17 @@ async function checkLockfileInstall(
   const requested: RequestedPackage = { ecosystem: install.ecosystem, name: files.join(", "), spec: install.tool };
   const where = `${install.tool} (${files.join(", ")})`;
   let failed: string | null = null;
+  const lost = new Map<string, string>();
   const [hits, { squats, unchecked }] = await Promise.all([
-    probe.lockfileMalware(deps).catch((err: Error) => ((failed = err.message), [] as LockedMalware[])),
+    probe.lockfileMalware(deps, lost).catch((err: Error) => ((failed = err.message), [] as LockedMalware[])),
     // a git or URL dependency is not a registry name, so it cannot be "missing" or a look-alike there
     lockfileSquats(deps.filter((d) => !d.external && askable(d) && !allow?.allows(d.ecosystem, d.name)), check, exists, probe),
   ]);
+  if (lost.size) failed ??= `no details for ${lost.size} ${lost.size === 1 ? "advisory" : "advisories"}: ${[...lost.values()][0]}`;
   const reasons: string[] = [];
   let decision: Decision = "allow";
-  const odd = deps.filter((d) => !askable(d)).length;
+  // an old package-lock has the whole address of a URL dependency as its version: where that comes from is asked elsewhere
+  const odd = deps.filter((d) => !d.external && (!askable(d) || (d.ecosystem === "npm" && !semver.valid(d.version, { loose: true })))).length;
   if (odd) {
     decision = "ask";
     reasons.push(`${where} has ${odd} ${odd === 1 ? "entry" : "entries"} with a name or version that no registry accepts, so Foster cannot check ${odd === 1 ? "it" : "them"}. No package manager writes such an entry: look at the lockfile before you install from it.`);
@@ -1757,7 +1790,7 @@ async function checkLockfileInstall(
     ? `${where} lists npm's empty placeholder for a removed malicious package: ${[...new Set(placeholders.map((h) => h.dependency.name))].join(", ")}. It installs nothing, but whatever depends on it once named the malware: remove that dependency.`
     : undefined;
   // said with every other finding too: it must not disappear because something else is also wrong
-  if (decision !== "allow") return { verdict: { requested, decision, reason: [...reasons, failed ? `${where}: could not be checked for malware (${failed}).` : undefined, placeholderNote].filter(Boolean).join(" "), ...(realHits.length || squatted.length ? { malware: true } : {}) }, count: deps.length, ...(projectNote ? { projectNote } : {}) };
+  if (decision !== "allow") return { verdict: { requested, decision, reason: [...reasons, failed ? `${where}: could not be fully checked for malware (${failed}).` : undefined, placeholderNote].filter(Boolean).join(" "), ...(realHits.length || squatted.length ? { malware: true } : {}) }, count: deps.length, ...(projectNote ? { projectNote } : {}) };
   const reason = failed ? `${where}: could not be checked for malware (${failed})` : `${where}: ${deps.length} locked packages, no known malware or look-alike names`;
   const lookups = unchecked ? `${where}: ${unchecked} more look-alike name(s) were not looked up (limit ${MAX_LOCK_SUSPECTS} per lockfile). Run \`foster-oss scan\` for the full picture.` : undefined;
   const note = [failed ? reason : undefined, placeholderNote, lookups].filter(Boolean).join(" ") || undefined;
@@ -1818,7 +1851,7 @@ function sourceVerdicts(
   // lockfile entries downloaded from elsewhere: "npm ci" fetches exactly these URLs, whatever the version says
   const locked = new Map<string, { names: Set<string>; file: string }>();
   for (const l of parsed.lockfiles) {
-    if (l.ecosystem !== "npm" || l.named || l.file) continue;
+    if (l.ecosystem !== "npm" || l.file || alreadyInstalled(l)) continue;
     let declared: Set<string> | null = null; // reading every package.json is only needed for an odd URL
     for (const d of lockfileDownloads(l.dir)) {
       const host = hostOf(d.url.replace(/^(github|gitlab|bitbucket):.*/, "https://$1.com/"));
@@ -1870,16 +1903,30 @@ export async function guardCommand(
   const allow = allowOption === undefined ? loadAllowList(cwd ?? process.cwd()) : allowOption;
   const parsed = parseCommand(line, cwd);
   const requested = [...parsed.packages];
-  const lockfiles: LockfileInstall[] = [];
+  const lockfiles: { install: LockfileInstall; locked: LockedDependencies }[] = [];
+  const unread: PackageVerdict[] = [];
   // Packages named on the command line are checked as such; the project's own copy of them is not.
   const named = new Set(parsed.packages.map((p) => `${p.ecosystem}:${p.name}`));
   const notNamed = (p: RequestedPackage) => !named.has(`${p.ecosystem}:${p.name}`);
   for (const install of parsed.lockfiles) {
-    const lockedNpm = install.ecosystem === "npm" && !install.file ? lockedDependencies(install) : null;
+    const kept = alreadyInstalled(install);
+    const locked: LockedDependencies = install.manifest ? { files: [], deps: [], unreadable: [] } : lockedDependencies(install);
+    const lockedNpm = install.ecosystem === "npm" && !install.file ? locked : null;
+    if (locked.deps.length > MAX_LOCKED) {
+      locked.unreadable.push(`${locked.files.join(", ")} (${locked.deps.length} packages, more than the ${MAX_LOCKED} it checks)`);
+      locked.deps = [];
+    }
+    if (locked.unreadable.length && !kept) {
+      unread.push({
+        requested: { ecosystem: install.ecosystem, name: locked.unreadable.join(", "), spec: install.tool },
+        decision: "ask",
+        reason: `${install.tool}: Foster cannot check ${locked.unreadable.join(", ")}, so what this installs is not known. If the file has merge conflict markers in it, resolve those first.`,
+      });
+    }
     // the root's preinstall/install/postinstall/prepare scripts run on a project install
     if (install.ecosystem === "npm" && !install.file) requested.push(...lifecyclePackages(install.dir).filter(notNamed));
     // pip install . reads pyproject.toml; poetry/composer/cargo/bundle without a lockfile resolve the manifest
-    if (install.ecosystem !== "npm" && !install.file && (install.manifest || lockedDependencies(install).files.length === 0)) {
+    if (install.ecosystem !== "npm" && !install.file && (install.manifest || locked.files.length === 0)) {
       requested.push(...otherManifestPackages(install.dir, install.ecosystem, install.manifest ? "installed from the project" : "no lockfile").filter(notNamed));
       if (install.manifest) continue;
     }
@@ -1888,8 +1935,8 @@ export async function guardCommand(
       requested.push(...manifestPackages(install.dir).filter(notNamed));
       continue;
     }
-    // "npm install x" is checked for x; the lockfile it keeps needs no second malware scan.
-    if (!install.named) lockfiles.push(install);
+    // "npm install x" is checked for x; what is installed already needs no second malware scan.
+    if (!kept) lockfiles.push({ install, locked });
     // A plain install rewrites a stale lockfile from package.json (a merge that added a dependency, a new
     // workspace, a version bump): check what it would add or change.
     if (lockedNpm && !install.frozen) requested.push(...unlocked(manifestPackages(install.dir, "not in the lockfile yet"), lockedNpm.deps).filter(notNamed));
@@ -1934,7 +1981,7 @@ export async function guardCommand(
       return {
         requested: r,
         decision: "ask",
-        reason: `${r.spec}: the command installs something Foster cannot see (a shell variable, command substitution, names read from stdin, or a command nested too deep), so it cannot be checked. Write the package names out in the command, or check them first with \`foster-oss check <name>\`.`,
+        reason: r.why ?? `${r.spec}: the command installs something Foster cannot see (a shell variable, command substitution, names read from stdin, or a command nested too deep), so it cannot be checked. Write the package names out in the command, or check them first with \`foster-oss check <name>\`.`,
       };
     }
     try {
@@ -1983,10 +2030,11 @@ export async function guardCommand(
     }
   });
   let lockedCount = 0;
-  const lockVerdicts = new Set<PackageVerdict>();
+  const lockVerdicts = new Set<PackageVerdict>(unread);
+  verdicts.push(...unread);
   const lockNotes: string[] = [];
-  for (const install of lockfiles) {
-    const { verdict, count, projectNote } = await checkLockfileInstall(install, probe, check, exists, allow);
+  for (const { install, locked } of lockfiles) {
+    const { verdict, count, projectNote } = await checkLockfileInstall(install, locked, probe, check, exists, allow);
     lockedCount += count;
     if (projectNote) lockNotes.push(projectNote);
     if (verdict) {

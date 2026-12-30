@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { pnpmLockDocument, readText } from "./lockfile.js";
+import { pnpmLockDocument, readText, requirementLines, yarnResolution } from "./lockfile.js";
 import type { Ecosystem } from "./types.js";
 
 /**
@@ -317,8 +317,13 @@ export function requirementSources(file: string, seen = new Set<string>()): Sour
   if (seen.has(path)) return [];
   seen.add(path);
   const out: Source[] = [];
-  for (const raw of read(path).split(/\r?\n/)) {
-    const line = raw.replace(/(^|\s)#.*$/, "").trim();
+  let lines: string[] = [];
+  try {
+    lines = requirementLines(read(path));
+  } catch {
+    // unreadable: the version check reports it
+  }
+  for (const line of lines) {
     const index = /^(--index-url|--extra-index-url|--find-links|-i|-f)(?:\s+|=)?\s*(\S+)/.exec(line);
     if (index) out.push({ ecosystem: "pypi", value: index[2]!, via: `${index[1]} in a requirements file` });
     const include = /^(?:-r|--requirement|-c|--constraint)(?:\s+|=)?\s*(\S+)/.exec(line);
@@ -424,7 +429,7 @@ export function lockfileDownloads(dir: string): Download[] {
     const classic = /^\s+resolved\s+"?([^"\s]+)/.exec(line);
     if (classic) add(current, classic[1], "yarn.lock");
     const berry = /^\s+resolution:\s+"?((?:@[^/@"]+\/)?[^@"\s]+)@([^"]+)/.exec(line);
-    if (berry) add(berry[1]!, berry[2], "yarn.lock");
+    if (berry) add(berry[1]!, yarnResolution(line)?.url ?? berry[2], "yarn.lock");
   }
   // parsing a large pnpm lockfile takes seconds: only one that names a download has anything to say
   const pnpm = read(join(dir, "pnpm-lock.yaml"));

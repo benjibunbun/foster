@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+**Security: `guard` could miss known malware in a lockfile or a requirements file.** Upgrade if you use the hook, or
+`guard` in CI. All earlier versions are affected. `guard` and `scan` now go by what the package manager would
+download, for npm, yarn, pnpm, bun, pip and uv, and what they cannot read is no longer skipped:
+- `guard` asks about a lockfile it cannot read (merge conflict markers are the usual cause), with the reason, and about
+  a line of a requirements file it does not understand. Requirements files are read the way pip reads them.
+- Constraints files (`-c`) are checked for known malware, in a requirements file and on the command line.
+- `npm install x` in a fresh clone installs the whole lockfile, so all of it is checked, not only `x`.
+- When OSV answers but the details of an advisory cannot be fetched, known malware is still reported, and `guard` and
+  `scan` say what is missing. One failed request used to discard the whole answer.
+- An error inside Foster makes the Claude Code hook ask. It used to let the install through without a word.
+
+**The Claude Code hook no longer crashes on Windows** after it has answered (exit code 3221226505, about half the time).
+
+**Fewer false alarms.**
+- A URL dependency in an old `package-lock.json`, a git dependency in a `pnpm-lock.yaml`, and `file:` folders are not
+  "a version that no registry accepts".
+- PyPI advisories that list affected versions one by one show the release that fixes them. They were reported as having
+  no fix.
+- SBOMs: the project itself is not checked as if it were a dependency, a version range counts as "no exact version",
+  every SPDX `…_DEPENDENCY_OF` relation is read, and so are UTF-16 files.
+
+**Faster.** Look-alike names in a lockfile are found about ten times faster. `scan --since` no longer walks the whole
+folder with git, which never ended where folder links form a loop.
+
 ## 0.11.0
 
 **`scan` and `check` cover Java (Maven)** (#5).

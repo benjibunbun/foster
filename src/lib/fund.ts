@@ -87,7 +87,7 @@ export async function fundProject(dirInput: string, opts: LoadOptions & { recurs
   const warnings: string[] = [];
   const dirs = opts.recursive ? findProjectDirs(dir) : [dir];
   const deps: Dependency[] = [];
-  for (const pd of dirs) for (const lock of detectLockfiles(pd)) deps.push(...readDependencies(pd, lock));
+  for (const pd of dirs) for (const lock of detectLockfiles(pd)) for (const d of readDependencies(pd, lock)) deps.push(d);
   if (deps.length === 0) warnings.push("no supported lockfile found");
   const index = await loadOrphanIndex({ offline: opts.offline, file: opts.indexFile }, warnings);
   warnings.push(...notInIndex(index, deps));

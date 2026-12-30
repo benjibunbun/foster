@@ -225,9 +225,7 @@ Consider instead: ${describeAlternatives(result.alternatives)}`);
       if (values.hook !== undefined) {
         if (values.hook !== "claude") throw new UsageError('--hook supports "claude"');
         await runClaudeHook();
-        // pending lookups after a timeout must not keep the hook (and the agent) waiting
-        await new Promise<void>((done) => process.stdout.write("", () => done()));
-        process.exit(0);
+        return 0;
       }
       if (values.offline) throw new UsageError("guard needs the network: it asks the registries and OSV about each package (scan --offline works without it)");
       const rest = guardArgs?.command ?? positionals.slice(1);
@@ -295,9 +293,12 @@ class UsageError extends Error {}
  * Claude Code PreToolUse hook: read the hook JSON from stdin, and for Bash commands that install
  * packages, answer with permissionDecision "deny" or "ask". Otherwise silent (no output, exit 0), except
  * for a message to the person when files in the project let an install through.
- * Fails open: any error or a slow network leaves the normal permission flow untouched.
+ * Fails open: a slow or unreachable network leaves the normal permission flow untouched. An error inside Foster asks.
  */
 async function runClaudeHook(): Promise<void> {
+  const answer = (permissionDecision: "ask" | "deny", permissionDecisionReason: string) =>
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision, permissionDecisionReason } }));
+  let installs = false;
   try {
     const raw = await new Promise<string>((resolve, reject) => {
       let data = "";
@@ -310,7 +311,8 @@ async function runClaudeHook(): Promise<void> {
     if (!["Bash", "PowerShell"].includes(input.tool_name ?? "") || (input.hook_event_name && input.hook_event_name !== "PreToolUse")) return;
     const line = input.tool_input?.command ?? "";
     const cwd = input.cwd || process.cwd();
-    if (!installsSomething(line, cwd)) return;
+    installs = installsSomething(line, cwd);
+    if (!installs) return;
     const result = await guardWithin(line, { cwd }, 25_000);
     if (result.decision === "allow") {
       // nothing is let through silently: what the project's own files allowed, and what could not be checked
@@ -320,23 +322,18 @@ async function runClaudeHook(): Promise<void> {
       if (result.timedOut) say.push("Foster guard could not finish checking this install in time (slow or blocked network, or a very large lockfile): it was not verified.");
       else if (unchecked) say.push(`Foster guard could not check ${unchecked} package(s) of this install (network problem): they are not verified.`);
       if (say.length) process.stdout.write(JSON.stringify({ systemMessage: say.join("\n") }));
+      if (result.timedOut) {
+        // pending lookups must not keep the hook (and the agent) waiting. Only here: on Windows, Node can crash
+        // when it is told to exit right after a request
+        await new Promise<void>((done) => process.stdout.write("", () => done()));
+        process.exit(0);
+      }
       return;
     }
-    process.stdout.write(
-      JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: "PreToolUse",
-          permissionDecision: result.decision,
-          permissionDecisionReason:
-            result.decision === "deny"
-              ? `${result.message}
-Do not install it. Tell the user why, and suggest a maintained alternative or a fixed version.`
-              : result.message,
-        },
-      }),
-    );
-  } catch {
-    // fail open
+    answer(result.decision, result.decision === "deny" ? `${result.message}\nDo not install it. Tell the user why, and suggest a maintained alternative or a fixed version.` : result.message);
+  } catch (err) {
+    // A failed lookup never gets here: this is an error in Foster itself, and a file in the project may have caused it.
+    if (installs) answer("ask", `Foster guard stopped on an error while checking this install, so nothing was verified: ${(err as Error).message.slice(0, 200)}`);
   }
 }
 

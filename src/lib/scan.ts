@@ -7,7 +7,7 @@ import { findPatch, indexByName, indexKey, loadOrphanIndex, loadRegistry, notInI
 import { getPackage, mavenReleases, onMavenCentral } from "./ecosystems.js";
 import { mapLimit } from "./http.js";
 import { findIgnoreRule, loadIgnoreRules, type IgnoreRule } from "./ignore.js";
-import { detectLockfiles, isFile, mergeInto, parseGradleLock, readDependencies, readText } from "./lockfile.js";
+import { decodeText, detectLockfiles, isFile, mergeInto, parseGradleLock, readDependencies, readText } from "./lockfile.js";
 import { askable, describeForDependency, isInformational, isMalwareRecord, isPatchedBuild, getVulns, namedFixes, openHijack, lowestFixAbove, mavenCoverage, mavenFix, newerReleaseEscapes, plainText, queryBatch, type OsvVuln, type VulnForDependency } from "./osv.js";
 import { compareVersions, rangeIncludes } from "./versions.js";
 import { alternativesFor } from "./replacements.js";
@@ -111,12 +111,18 @@ function uncheckedJava(folders: string[], since?: string): string[] {
   if (!unread.length) return [];
 
   const root = folders[0]!;
-  const repos = new Map(since ? [[root, changedBuildFiles(root, since)]] : []);
-  const changed = (f: string) => {
-    if (!since) return true;
+  const catalogOf = (d: string) => join(d, "gradle", "libs.versions.toml");
+  const repoOf = (f: string) => {
     let repo = dirname(f);
     while (repo !== root && !existsSync(join(repo, ".git")) && dirname(repo) !== repo) repo = dirname(repo);
-    if (!repos.has(repo)) repos.set(repo, changedBuildFiles(repo, since));
+    return repo;
+  };
+  const inRepo = new Map<string, string[]>([[root, []]]);
+  if (since) for (const f of [...unread, ...folders.map(catalogOf).filter(isFile)]) inRepo.set(repoOf(f), [...(inRepo.get(repoOf(f)) ?? []), f]);
+  const repos = new Map([...inRepo].map(([repo, files]) => [repo, since ? changedBuildFiles(repo, since, files) : null]));
+  const changed = (f: string) => {
+    if (!since) return true;
+    const repo = repoOf(f);
     // a submodule does not know the ref of the repository around it: no warning on every pull request for that
     return repos.get(repo)?.has(fileKey(f)) ?? (repo === root || !repos.get(root));
   };
@@ -130,7 +136,7 @@ function uncheckedJava(folders: string[], since?: string): string[] {
     return false;
   };
   // the versions of a whole Gradle build can be in this one file
-  const catalogs = since ? folders.map((d) => join(d, "gradle", "libs.versions.toml")).filter((f) => isFile(f) && changed(f) && unread.some((u) => !u.endsWith("pom.xml") && within(u, dirname(dirname(f))))) : [];
+  const catalogs = since ? folders.map(catalogOf).filter((f) => isFile(f) && changed(f) && unread.some((u) => !u.endsWith("pom.xml") && within(u, dirname(dirname(f))))) : [];
   const depth = (f: string) => f.split(sep).length;
   return [...files.filter((f) => !isModule(f)), ...catalogs].sort((a, b) => depth(a) - depth(b));
 }
@@ -139,14 +145,26 @@ function uncheckedJava(folders: string[], since?: string): string[] {
 const fileKey = (path: string) => path.normalize("NFC").toLowerCase();
 
 /** The Java build files under a folder that differ from the git ref, new ones too; null when git cannot say, or not in time (links that lead in circles). */
-function changedBuildFiles(dir: string, ref: string): Set<string> | null {
-  const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28, timeout: 5_000 }).toString("utf8").split("\0").filter(Boolean);
-  const files = ["--", "*pom.xml", "*.gradle", "*.gradle.kts", "*libs.versions.toml"];
+function changedBuildFiles(dir: string, ref: string, found: string[]): Set<string> | null {
+  const run = (input: string, ...args: string[]) => execFileSync("git", ["-C", dir, ...args], { input, stdio: ["pipe", "pipe", "ignore"], maxBuffer: 1 << 28, timeout: 5_000 }).toString("utf8").split("\0").filter(Boolean);
+  const git = (...args: string[]) => run("", ...args);
+  const files = ["--", ...["pom.xml", ".gradle", ".gradle.kts", "libs.versions.toml"].map((end) => `:(icase)*${end}`)];
   try {
     const commit = git("rev-parse", "--verify", "--quiet", `${ref}^{commit}`).join("").trim();
     // "added, deleted, name" per file: none and none when only the line endings differ
     const edited = git("diff", "--numstat", "--ignore-cr-at-eol", "--no-renames", "--relative", "-z", commit, ...files).filter((l) => !l.startsWith("0\t0\t")).map((l) => l.replace(/^\S+\t\S+\t/, ""));
-    return new Set([...edited, ...git("ls-files", "--others", "--exclude-standard", "-z", ...files)].map((f) => fileKey(join(dir, f))));
+    // "ls-files --others" would list new files too, but it walks the whole folder: with links that loop, that never ends
+    const tracked = new Set(git("ls-files", "-z", ...files).map((f) => fileKey(join(dir, f))));
+    const fresh = found.filter((f) => !tracked.has(fileKey(f)));
+    const ignored = new Set<string>();
+    if (fresh.length) {
+      try {
+        for (const f of run(fresh.map((x) => relative(dir, x).split(sep).join("/")).join("\0"), "check-ignore", "-z", "--stdin")) ignored.add(fileKey(join(dir, f)));
+      } catch (err) {
+        if ((err as { status?: number }).status !== 1) throw err; // 1: none of them is ignored
+      }
+    }
+    return new Set([...edited.map((f) => fileKey(join(dir, f))), ...fresh.map(fileKey).filter((f) => !ignored.has(f))]);
   } catch {
     return null;
   }
@@ -241,8 +259,7 @@ export function lockfileAt(dir: string, file: string, ref: string): { text: stri
     return { text: null, error: `git ref "${ref}" not found here (shallow clone? fetch it first)` };
   }
   try {
-    const out = execFileSync("git", ["-C", dir, "show", `${ref}:./${file}`], { stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 28 }).toString("utf8");
-    return { text: out.charCodeAt(0) === 0xfeff ? out.slice(1) : out };
+    return { text: decodeText(execFileSync("git", ["-C", dir, "show", `${ref}:./${file}`], { stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 28 })) };
   } catch {
     return { text: null }; // the file did not exist at that ref
   }
@@ -255,7 +272,7 @@ export async function scanSbom(file: string, opts: ScanOptions = {}): Promise<Sc
   const sbom = readSbom(path);
   const skipped = Object.entries(sbom.skipped);
   if (skipped.length) warnings.push(`not covered yet: ${skipped.map(([t, n]) => `${n} ${t}`).join(", ")} package(s)`);
-  for (const [ecosystem, n] of Object.entries(sbom.unversioned)) warnings.push(`${n} ${ecosystem} package(s) have no version in this SBOM and were not checked`);
+  for (const [ecosystem, n] of Object.entries(sbom.unversioned)) warnings.push(`${n} ${ecosystem} package(s) have no exact version in this SBOM and were not checked`);
   if (sbom.dependencies.length === 0) warnings.push(`no supported packages with versions found in this ${sbom.format} SBOM`);
   const ignored: IgnoredAdvisory[] = [];
   const findings = await analyzeDependencies(sbom.dependencies, { ...opts, ignore: opts.ignore ?? loadIgnoreRules(dirname(path), warnings) }, warnings, ignored);
@@ -274,7 +291,8 @@ export async function scanSbom(file: string, opts: ScanOptions = {}): Promise<Sc
 export async function analyzeDependencies(listed: Dependency[], opts: ScanOptions = {}, warnings: string[] = [], ignored: IgnoredAdvisory[] = []): Promise<Finding[]> {
   // left out altogether: these names would end up in a terminal or a pull request comment
   const deps = listed.filter(askable);
-  if (deps.length < listed.length) warnings.push(`${listed.length - deps.length} package(s) have a name or version that no registry accepts and were not checked`);
+  const odd = listed.filter((d) => !d.external && !askable(d)).length;
+  if (odd) warnings.push(`${odd} package(s) have a name or version that no registry accepts and were not checked`);
   for (const d of deps) if (d.via) d.via = d.via.filter((v) => plainText(v, 512));
   /** Does the project ignore this advisory for this package? If so, it is listed in `ignored`, once. */
   const isIgnored = (dep: Dependency, advisory: string, severity: Severity = "UNKNOWN"): boolean => {
@@ -302,11 +320,11 @@ export async function analyzeDependencies(listed: Dependency[], opts: ScanOption
       warnings.push(`OSV vulnerability lookup failed, results use bundled data only: ${(err as Error).message}`);
     }
   }
-  let vulnDetails = new Map<string, OsvVuln>();
-  try {
-    vulnDetails = await getVulns(vulnIds.flat());
-  } catch (err) {
-    warnings.push(`could not fetch vulnerability details: ${(err as Error).message}`);
+  const lost = new Map<string, string>();
+  const vulnDetails = await getVulns(vulnIds.flat(), lost);
+  if (lost.size) {
+    const about = [...new Set(deps.filter((_, i) => vulnIds[i]!.some((id) => lost.has(id))).map((d) => `${d.name}@${d.version}`))];
+    warnings.push(`could not fetch vulnerability details: ${[...lost.values()][0]}. What ${lost.size} ${lost.size === 1 ? "advisory says" : "advisories say"} about ${about.slice(0, 5).join(", ")}${about.length > 5 ? ` and ${about.length - 5} more` : ""} is missing from this result`);
   }
 
   // Advisories for Java packages name fixes that were never released under that name: ask Maven Central what exists.

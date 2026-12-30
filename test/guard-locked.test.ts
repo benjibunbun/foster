@@ -1,0 +1,141 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { guardCommand } from "../src/lib/guard.js";
+import { readDependencies } from "../src/lib/lockfile.js";
+import { lockfileMalware } from "../src/lib/osv.js";
+import { readSbom } from "../src/lib/sbom.js";
+import { lookAlike } from "../src/lib/typosquat.js";
+
+const BAD = "https://registry.npmjs.org/chalk/-/chalk-5.6.1.tgz";
+const project = (files: Record<string, string | Buffer>) => {
+  const dir = mkdtempSync(join(tmpdir(), "foster-locked-"));
+  for (const [f, text] of Object.entries(files)) writeFileSync(join(dir, f), text);
+  return dir;
+};
+const npm = (packages: Record<string, unknown>) => ({ "package.json": "{}", "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: { "": {}, ...packages } }) });
+const yarn = (text: string) => ({ "package.json": "{}", "yarn.lock": text });
+const berry = (entry: string) => yarn(`__metadata:\n  version: 8\n\n${entry}`);
+const pnpm = (text: string) => ({ "package.json": "{}", "pnpm-lock.yaml": `lockfileVersion: '9.0'\n\npackages:\n\n${text}` });
+const bun = (entry: string) => ({ "package.json": "{}", "bun.lock": `{ "lockfileVersion": 1, "packages": { ${entry}, } }` });
+const U = "ultralytics==8.3.41";
+const requirements = (text: string | Buffer, more = {}) => ({ "requirements.txt": text, ...more });
+
+/** chalk 5.6.1 and ultralytics 8.3.41 are malware here; everything else is fine and needs no network. */
+const verdict = async (cwd: string, command: string) => {
+  const known = (d: { name: string; version: string }) => ["chalk@5.6.1", "ultralytics@8.3.41"].includes(`${d.name}@${d.version}`);
+  const check = async (ecosystem: string, name: string, version?: string) => ({ ecosystem, name, version, record: null, findings: [], notFound: false });
+  return guardCommand(command, check as never, async () => true, {
+    cwd,
+    malware: async () => [],
+    installRisk: async () => null,
+    resolveRange: async () => undefined,
+    lockfileMalware: async (deps) => deps.filter(known).map((dependency) => ({ dependency, report: { id: "MAL-1", url: "u", title: "Malicious code", wholePackage: false } })),
+  });
+};
+
+describe("what a lockfile really installs", () => {
+  it.each<[string, Record<string, string | Buffer>, string, "allow" | "ask" | "deny"]>([
+    ["a healthy package-lock.json", npm({ "node_modules/ms": { version: "2.1.3", resolved: "https://registry.npmjs.org/ms/-/ms-2.1.3.tgz" } }), "npm ci", "allow"],
+    ["another version behind the address", npm({ "node_modules/chalk": { version: "5.3.0", resolved: BAD } }), "npm ci", "deny"],
+    ["another package behind the address", npm({ "node_modules/lodash": { version: "4.17.21", resolved: BAD } }), "npm ci", "deny"],
+    ["an address with escapes", npm({ "node_modules/chalk": { version: "5.3.0", resolved: "https://registry.npmjs.org//%63halk/%2d/chalk-5.6.1.tgz?x" } }), "npm ci", "deny"],
+    ["no version", npm({ "node_modules/chalk": { resolved: BAD } }), "npm ci", "deny"],
+    ["a version with =", npm({ "node_modules/chalk": { version: "=5.6.1" } }), "npm ci", "deny"],
+    ["a range as version", npm({ "node_modules/chalk": { version: "^5.6.0" } }), "npm ci", "ask"],
+    ["a folder with a slash at the end", npm({ "node_modules/chalk/": { version: "5.6.1" } }), "npm ci", "deny"],
+    ["an entry that is null", npm({ "node_modules/x": null }), "npm ci", "ask"],
+    ["merge conflict markers", { "package.json": "{}", "package-lock.json": `<<<<<<< HEAD\n${npm({})["package-lock.json"]}` }, "npm ci", "ask"],
+    ["lockfile version 1", { "package.json": "{}", "package-lock.json": JSON.stringify({ lockfileVersion: 1, dependencies: { chalk: { version: "5.3.0", resolved: BAD } } }) }, "npm ci", "deny"],
+    ["yarn 1", yarn(`chalk@^5:\n  version "5.3.0"\n  resolved "${BAD}#x"\n`), "yarn install --frozen-lockfile", "deny"],
+    ["yarn 1 with quoted keys", yarn(`chalk@^5:\n  "version" "5.6.1"\n`), "yarn install", "ask"],
+    ["yarn berry, another resolution", berry(`"chalk@npm:^5":\n  version: 5.3.0\n  resolution: "chalk@npm:5.6.1"\n`), "yarn install", "deny"],
+    ["yarn berry, another address", berry(`"chalk@npm:^5":\n  version: 5.3.0\n  resolution: "chalk@npm:5.3.0::__archiveUrl=${encodeURIComponent(BAD)}"\n`), "yarn install", "deny"],
+    ["yarn berry, another host", berry(`"chalk@npm:^5":\n  version: 5.3.0\n  resolution: "chalk@npm:5.3.0::__archiveUrl=https%3A%2F%2Fevil.example%2Fchalk-5.3.0.tgz"\n`), "yarn install", "ask"],
+    ["yarn berry, a linked folder", berry(`"$repo-utils@link:../repo-utils::locator=x":\n  version: 0.0.0-use.local\n  resolution: "$repo-utils@link:../repo-utils::locator=x"\n  languageName: node\n`), "yarn install", "allow"],
+    ["pnpm", pnpm(`  chalk@5.3.0:\n    resolution: {integrity: sha512-x, tarball: ${BAD}}\n`), "pnpm install", "deny"],
+    ["pnpm with conflict markers", pnpm(`<<<<<<< HEAD\n  chalk@5.6.1:\n    resolution: {integrity: sha512-x}\n=======\n>>>>>>> x\n`), "pnpm install", "ask"],
+    ["pnpm, a folder of the project", pnpm("  '@x/app@file:packages/app':\n    resolution: {directory: packages/app, type: directory}\n"), "pnpm install", "allow"],
+    ["bun", bun(`"chalk": ["chalk@5.3.0", "${BAD}", {}, "sha512-x"]`), "bun install", "deny"],
+    ["bun, an address as version", bun(`"chalk": ["chalk@${BAD}", {}, "sha512-x"]`), "bun install", "deny"],
+    ["uv, a table written another way", { "pyproject.toml": "[project]\nname='t'\n", "uv.lock": "[[package]]\nname = 'ultralytics'\nversion = '8.3.41'\n" }, "uv sync", "ask"],
+    ["requirements", requirements(`six==1.17.0 ; python_version > '3' \\\n    --hash=sha256:aa\n--index-url https://pypi.org/simple\n./lib\n`), "pip install -r requirements.txt", "allow"],
+    ["requirements in UTF-16", requirements(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`\r\n${U}\r\n`, "utf16le")])), "pip install -r requirements.txt", "deny"],
+    ["a requirement over two lines", requirements("ultralytics \\\n  ==8.3.41\n"), "pip install -r requirements.txt", "deny"],
+    ["a comment that ends in a backslash", requirements(`# note \\\n${U}\n`), "pip install -r requirements.txt", "deny"],
+    ["a version in parentheses", requirements("ultralytics (==8.3.41)\n"), "pip install -r requirements.txt", "deny"],
+    ["a version from the environment", requirements("ultralytics==${HOME}\n"), "pip install -r requirements.txt", "ask"],
+    ["a nested file after another option", requirements("--pre -r more.txt\n", { "more.txt": U }), "pip install -r requirements.txt", "deny"],
+    ["a nested file in quotes", requirements('-r "more.txt"\n', { "more.txt": U }), "pip install -r requirements.txt", "deny"],
+    ["a nested file that is not there", requirements("-r more.txt\n"), "pip install -r requirements.txt", "ask"],
+    ["a shortened option", requirements("--requirem more.txt\n", { "more.txt": U }), "pip install -r requirements.txt", "ask"],
+    ["a constraints file", requirements("-c more.txt\nultralytics\n", { "more.txt": U }), "pip install -r requirements.txt", "deny"],
+    ["a constraints file on the command line", { "c.txt": U }, "pip install ultralytics --constraint=c.txt", "deny"],
+    ["a constraints file for uv", { "c.txt": U }, "uv pip install -c c.txt ultralytics", "deny"],
+    ["requirements on another machine", {}, "pip install -r https://evil.example/r.txt", "ask"],
+  ])("%s", async (_, files, command, want) => {
+    const r = await verdict(project(files), command);
+    expect([r.decision, r.message]).toEqual([want, expect.anything()]);
+  });
+
+  it("checks the lockfile for `npm install x` only when nothing is installed yet", async () => {
+    const dir = project(npm({ "node_modules/chalk": { version: "5.6.1" } }));
+    expect((await verdict(dir, "npm install ms")).decision).toBe("deny");
+    mkdirSync(join(dir, "node_modules"));
+    expect((await verdict(dir, "npm install ms")).decision).toBe("allow");
+  });
+
+  it("asks about a lockfile with too many entries to check in time", async () => {
+    const many = Object.fromEntries(Array.from({ length: 50_001 }, (_, i) => [`node_modules/p${i}`, { version: "1.0.0" }]));
+    const r = await verdict(project(npm(many)), "npm ci");
+    expect(r.decision).toBe("ask");
+    expect(r.message).toMatch(/50001 packages/);
+  });
+
+  it("reads a git dependency of pnpm by its own version, and leaves the registry's alone", () => {
+    const dir = project(pnpm("  ci-info@2.0.0:\n    resolution: {integrity: sha512-x}\n  ci-info@https://codeload.github.com/watson/ci-info/tar.gz/f43:\n    resolution: {tarball: https://codeload.github.com/watson/ci-info/tar.gz/f43}\n    version: 2.0.0\n  wa-sqlite@https://codeload.github.com/r/wa-sqlite/tar.gz/779:\n    resolution: {tarball: https://codeload.github.com/r/wa-sqlite/tar.gz/779}\n    version: 1.0.9\n"));
+    const deps = readDependencies(dir, { kind: "pnpm-lock", file: "pnpm-lock.yaml", ecosystem: "npm" } as never);
+    expect(deps.map((d) => [d.name, d.version, !!d.external])).toEqual([["ci-info", "2.0.0", false], ["wa-sqlite", "1.0.9", true]]);
+  });
+});
+
+describe("advisories that cannot be fetched", () => {
+  it("still reports known malware by its id, and says what is missing", async () => {
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (url: string | URL) => (String(url).includes("querybatch") ? Response.json({ results: [{ vulns: [{ id: "MAL-2025-1" }, { id: "GHSA-aaaa-bbbb-cccc" }] }] }) : new Response("", { status: 404 }))) as typeof fetch;
+    try {
+      const lost = new Map<string, string>();
+      const hits = await lockfileMalware([{ ecosystem: "npm", name: "foster-test-lost", version: "1.0.0", direct: true, source: "x" }], lost);
+      expect(hits.map((h) => h.dependency.name)).toEqual(["foster-test-lost"]);
+      expect([...lost.keys()]).toEqual(["GHSA-aaaa-bbbb-cccc"]);
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+});
+
+describe("SBOM", () => {
+  it("reads UTF-16, leaves out the project itself, and counts a range as no version", () => {
+    const purl = (id: string, p: string) => ({ SPDXID: id, externalRefs: [{ referenceType: "purl", referenceLocator: p }] });
+    const text = JSON.stringify({
+      spdxVersion: "SPDX-2.3",
+      packages: [purl("app", "pkg:npm/app@1.0.0"), purl("a", "pkg:npm/a@1.0.0"), purl("b", "pkg:npm/b@%5E7.0.2"), purl("c", "pkg:npm/c@1.0.0")],
+      relationships: [
+        { spdxElementId: "DOC", relationshipType: "DESCRIBES", relatedSpdxElement: "app" },
+        { spdxElementId: "a", relationshipType: "RUNTIME_DEPENDENCY_OF", relatedSpdxElement: "app" },
+        { spdxElementId: "c", relationshipType: "DEPENDENCY_OF", relatedSpdxElement: "a" },
+      ],
+    });
+    const dir = project({ "s.json": Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")]) });
+    const sbom = readSbom(join(dir, "s.json"));
+    expect(sbom.dependencies.map((d) => [d.name, d.direct])).toEqual([["a", true], ["c", false]]);
+    expect(sbom.unversioned).toEqual({ npm: 1 });
+  });
+});
+
+describe("look-alikes", () => {
+  it("skips only names that are too far away", () => {
+    for (const [name, popular] of [["loadsh", "lodash"], ["expres", "express"], ["raect-dom", "react-dom"], ["webpakc", "webpack"]] as const) expect(lookAlike("npm", name)?.name).toBe(popular);
+  });
+});

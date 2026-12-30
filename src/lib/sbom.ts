@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
 import { type DepGraph, introducedBy, nodeKey } from "./graph.js";
-import { normalizePyName } from "./osv.js";
+import { readText } from "./lockfile.js";
+import { isRange, normalizePyName } from "./osv.js";
 import type { Dependency, Ecosystem } from "./types.js";
 
 /**
@@ -24,7 +24,10 @@ export interface SbomRead {
   dependencies: Dependency[];
   /** purl types Foster does not cover yet (e.g. nuget), with counts. */
   skipped: Record<string, number>;
-  /** Packages of a covered type that the SBOM lists without a version, with counts: GitHub's does for most Java ones. */
+  /**
+   * Packages of a covered type that the SBOM lists without an exact version, with counts: GitHub's does for most Java
+   * ones, and writes the range of the manifest ("^7.0.2") when a repository has no lockfile.
+   */
   unversioned: Record<string, number>;
 }
 
@@ -44,7 +47,7 @@ export function parsePurl(purl: string): { type: string; name: string; version?:
 }
 
 export function readSbom(path: string): SbomRead {
-  const doc = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  const doc = JSON.parse(readText(path)) as Record<string, unknown>;
   const purls: string[] = [];
   // Element id (CycloneDX bom-ref, SPDX SPDXID) → purl, and who depends on whom, when the SBOM records it.
   const purlOf = new Map<string, string>();
@@ -72,21 +75,25 @@ export function readSbom(path: string): SbomRead {
   } else if (typeof doc.spdxVersion === "string" || Array.isArray(doc.packages)) {
     format = "spdx";
     type Pkg = { SPDXID?: string; externalRefs?: { referenceType?: string; referenceLocator?: string }[] };
-    for (const p of (doc.packages as Pkg[] | undefined) ?? []) {
+    type Rel = { spdxElementId?: string; relationshipType?: string; relatedSpdxElement?: string };
+    const packages = (doc.packages as Pkg[] | undefined) ?? [];
+    const relationships = (doc.relationships as Rel[] | undefined) ?? [];
+    for (const id of (doc.documentDescribes as string[] | undefined) ?? []) top.add(id);
+    for (const r of relationships) if (r.relationshipType === "DESCRIBES" && r.relatedSpdxElement) top.add(r.relatedSpdxElement);
+    for (const p of packages) {
+      // the project itself; an SBOM that "describes" several packages may just list all of them
+      const project = top.size === 1 && packages.length > 1 && top.has(p.SPDXID ?? "");
       for (const ref of p.externalRefs ?? []) {
         if (ref.referenceType === "purl" && ref.referenceLocator) {
-          purls.push(ref.referenceLocator);
+          if (!project) purls.push(ref.referenceLocator);
           if (p.SPDXID) purlOf.set(p.SPDXID, ref.referenceLocator);
         }
       }
     }
-    for (const id of (doc.documentDescribes as string[] | undefined) ?? []) top.add(id);
-    type Rel = { spdxElementId?: string; relationshipType?: string; relatedSpdxElement?: string };
-    for (const r of (doc.relationships as Rel[] | undefined) ?? []) {
+    for (const r of relationships) {
       if (!r.spdxElementId || !r.relatedSpdxElement) continue;
-      if (r.relationshipType === "DESCRIBES") top.add(r.relatedSpdxElement);
-      else if (r.relationshipType === "DEPENDS_ON") dependsOn.push([r.spdxElementId, r.relatedSpdxElement]);
-      else if (r.relationshipType === "DEPENDENCY_OF") dependsOn.push([r.relatedSpdxElement, r.spdxElementId]);
+      if (r.relationshipType === "DEPENDS_ON") dependsOn.push([r.spdxElementId, r.relatedSpdxElement]);
+      else if (/^(\w+_)?DEPENDENCY_OF$/.test(r.relationshipType ?? "")) dependsOn.push([r.relatedSpdxElement, r.spdxElementId]);
     }
   } else {
     throw new Error(`${path} is not a CycloneDX or SPDX JSON document`);
@@ -103,7 +110,7 @@ export function readSbom(path: string): SbomRead {
       continue;
     }
     const ecosystem = PURL_TYPE[p.type];
-    if (!p.version) {
+    if (!p.version || isRange(p.version)) {
       if (ecosystem) unversioned[ecosystem] = (unversioned[ecosystem] ?? 0) + 1;
       continue;
     }
