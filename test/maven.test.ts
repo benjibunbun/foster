@@ -151,6 +151,9 @@ describe("Gradle lockfiles", () => {
     execFileSync("git", ["-C", inner, "add", "."], { stdio: "pipe" });
     execFileSync("git", ["-C", inner, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]);
     expect(await scan()).toMatch(/No dependency changes\. ✅/);
+    // a submodule does not have the outer repository's commit
+    const outer = git("rev-parse", "HEAD").toString().trim();
+    expect(formatMarkdown(await scanProject(dir, { ...offline, recursive: true, since: outer }))).toMatch(/No dependency changes\. ✅/);
     for (const f of ["pom.xml", "service/pom.xml", "other/pom.xml"]) put(f, "<project>2</project>\n");
     expect(await scan()).toMatch(/not checked: `pom\.xml` does not list/);
   });
