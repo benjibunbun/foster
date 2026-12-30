@@ -1,17 +1,21 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { guardCommand } from "../src/lib/guard.js";
 import { readDependencies } from "../src/lib/lockfile.js";
 import { lockfileMalware } from "../src/lib/osv.js";
 import { readSbom } from "../src/lib/sbom.js";
+import { scanProject } from "../src/lib/scan.js";
 import { lookAlike } from "../src/lib/typosquat.js";
 
 const BAD = "https://registry.npmjs.org/chalk/-/chalk-5.6.1.tgz";
 const project = (files: Record<string, string | Buffer>) => {
   const dir = mkdtempSync(join(tmpdir(), "foster-locked-"));
-  for (const [f, text] of Object.entries(files)) writeFileSync(join(dir, f), text);
+  for (const [f, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, f)), { recursive: true });
+    writeFileSync(join(dir, f), text);
+  }
   return dir;
 };
 const npm = (packages: Record<string, unknown>) => ({ "package.json": "{}", "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: { "": {}, ...packages } }) });
@@ -73,6 +77,28 @@ describe("what a lockfile really installs", () => {
     ["a constraints file", requirements("-c more.txt\nultralytics\n", { "more.txt": U }), "pip install -r requirements.txt", "deny"],
     ["a constraints file on the command line", { "c.txt": U }, "pip install ultralytics --constraint=c.txt", "deny"],
     ["a constraints file for uv", { "c.txt": U }, "uv pip install -c c.txt ultralytics", "deny"],
+    ["an overrides file for uv", { "o.txt": U }, "uv pip install --overrides o.txt ultralytics", "deny"],
+    ["a constraints file for uvx", { "c.txt": U }, "uvx --constraints c.txt ultralytics", "deny"],
+    ["an option of the tool that uvx runs", { "c.txt": U }, "uvx ruff check -c c.txt", "allow"],
+    ["a constraints file from the environment", { "c.txt": U }, "PIP_CONSTRAINT=c.txt pip install ultralytics", "deny"],
+    ["the version in the entry, another one in its address", npm({ "node_modules/chalk": { version: "5.6.1", resolved: BAD.replace("5.6.1", "5.3.0") } }), "npm ci", "deny"],
+    ["a backslash in the folder", npm({ "node_modules\\chalk": { version: "5.6.1" } }), "npm ci", "deny"],
+    ["folders 2,000 deep", npm({ ["node_modules/a/".repeat(2000) + "node_modules/x"]: { version: "1.0.0" } }), "npm ci", "ask"],
+    ["a dependency on a registry address, under another name", { "package.json": JSON.stringify({ dependencies: { other: BAD.replaceAll("chalk", "ms").replace("5.6.1", "2.0.0") } }), "yarn.lock": `"other@https://registry.npmjs.org/ms/-/ms-2.0.0.tgz":\n  version "2.0.0"\n  resolved "https://registry.npmjs.org/ms/-/ms-2.0.0.tgz#x"\n` }, "yarn install", "allow"],
+    ["an empty package-lock.json", { "package.json": "{}", "package-lock.json": "\n" }, "npm install", "allow"],
+    ["yarn berry, a folder with a space in its name", berry(`"ln@portal:../my lib::locator=x":\n  version: 0.0.0-use.local\n  resolution: "ln@portal:../my lib::locator=x"\n`), "yarn install", "allow"],
+    ["yarn berry, a space in a registry version", berry(`"chalk@npm:^5":\n  version: 5.3.0\n  resolution: "chalk@npm: 5.6.1"\n`), "yarn install", "ask"],
+    ["yarn, everything on one line", berry(`"chalk@npm:^5": {version: 5.6.1, resolution: "chalk@npm:5.6.1"}\n`), "yarn install", "ask"],
+    ["yarn, old line ends", yarn(`# a comment\rchalk@^5:\r  version "5.6.1"\r`), "yarn install", "deny"],
+    ["bun, a workspace", bun('"w": ["w@workspace:packages/w"]'), "bun install", "allow"],
+    ["uv, a dependency group named package", { "pyproject.toml": "[project]\nname='t'\n", "uv.lock": 'version = 1\n\n[[package]]\nname = "t"\nversion = "0"\nsource = { virtual = "." }\n\n[package.dev-dependencies]\npackage = [\n    { name = "six" },\n]\n' }, "uv sync", "allow"],
+    ["local projects that depend on each other", { "requirements.txt": "./core\n./api\n", "core/pyproject.toml": "[project]\nname = 'Acme_Core'\n", "api/pyproject.toml": "[project]\nname = 'acme-api'\ndependencies = ['acme-core']\n" }, "pip install -r requirements.txt", "allow"],
+    ["requirements in a named encoding", requirements(Buffer.from(`# coding: latin-1\nsix==1.17.0 # \x85${U}\n`, "latin1")), "pip install -r requirements.txt", "deny"],
+    ["requirements in an encoding that Foster does not know", requirements(`# coding: utf-7\n${U}\n`), "pip install -r requirements.txt", "ask"],
+    ["a requirement with extras from a git repository", requirements("x[y] @ git+https://github.com/x/x\n"), "pip install -r requirements.txt", "ask"],
+    ["a requirement from a folder of conda's build", requirements("six @ file:///croot/six_1/work\n"), "pip install -r requirements.txt", "allow"],
+    ["options of pip that name no package", requirements("--no-require-hashes\n--only-final :all:\nsix==1.17.0\n"), "pip install -r requirements.txt", "allow"],
+    ["a comma at the end of a range", requirements("requests>=2.0,\n"), "pip install -r requirements.txt", "allow"],
     ["requirements on another machine", {}, "pip install -r https://evil.example/r.txt", "ask"],
   ])("%s", async (_, files, command, want) => {
     const r = await verdict(project(files), command);
@@ -97,6 +123,30 @@ describe("what a lockfile really installs", () => {
     const dir = project(pnpm("  ci-info@2.0.0:\n    resolution: {integrity: sha512-x}\n  ci-info@https://codeload.github.com/watson/ci-info/tar.gz/f43:\n    resolution: {tarball: https://codeload.github.com/watson/ci-info/tar.gz/f43}\n    version: 2.0.0\n  wa-sqlite@https://codeload.github.com/r/wa-sqlite/tar.gz/779:\n    resolution: {tarball: https://codeload.github.com/r/wa-sqlite/tar.gz/779}\n    version: 1.0.9\n"));
     const deps = readDependencies(dir, { kind: "pnpm-lock", file: "pnpm-lock.yaml", ecosystem: "npm" } as never);
     expect(deps.map((d) => [d.name, d.version, !!d.external])).toEqual([["ci-info", "2.0.0", false], ["wa-sqlite", "1.0.9", true]]);
+  });
+});
+
+describe("files made to keep Foster busy", () => {
+  it.each<[string, Record<string, string>, string]>([
+    ["a long address", npm({ "node_modules/ms": { version: "2.1.3", resolved: `https://npmmirror.com/${"npmmirror.com/a".repeat(20_000)}` }, "node_modules/chalk": { version: "5.6.1" } }), "npm ci"],
+    ["many backslashes", requirements(`six==1.17.0 # ${"\\".repeat(100_000)}x\\\n\n${U}\n`), "pip install -r requirements.txt"],
+    ["many empty lines", { "pyproject.toml": "[project]\nname='t'\n", "uv.lock": `[[package]]\nname = "ultralytics"\nversion = "8.3.41"\n\n[[package]]\nname = "t"\nsource = { virtual = "." }\n${"\n".repeat(100_000)}` }, "uv sync"],
+    ["a long range", requirements(`six>=1,${Array.from({ length: 40 }, (_, i) => `!=0.${i}`).join(",")},\n${U}\n`), "pip install -r requirements.txt"],
+    ["a large pnpm lockfile", pnpm(Array.from({ length: 20_000 }, (_, i) => `  p${i}@1.0.0:\n    resolution: {integrity: sha512-x}\n`).join("") + "  chalk@5.6.1:\n    resolution: {integrity: sha512-x}\n"), "pnpm install"],
+  ])("%s", async (_, files, command) => {
+    const start = performance.now();
+    expect((await verdict(project(files), command)).decision).toBe("deny");
+    expect(performance.now() - start).toBeLessThan(8_000); // each took minutes
+  }, 60_000);
+});
+
+describe("scan with a lockfile that cannot be read", () => {
+  it("reads the others, and says which one is missing", async () => {
+    const dir = project({ ...npm({ "node_modules/ms": { version: "2.1.3" } }), "yarn.lock": "chalk@^5: {version: 5.6.1}\n", "requirements.txt": "six==1.17.0\nrequests>=2\n" });
+    const r = await scanProject(dir, { offline: true });
+    expect(r.unreadable).toEqual(["yarn.lock"]);
+    expect(r.dependencyCount).toBe(2);
+    expect(r.warnings.join("\n")).toMatch(/yarn\.lock could not be read, so the packages in it were not checked[^]*1 package\(s\) in requirements\.txt have no exact version/);
   });
 });
 

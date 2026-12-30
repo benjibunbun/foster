@@ -87,7 +87,9 @@ export async function queryBatch(deps: readonly Dependency[]): Promise<string[][
   const missing = [...new Map(deps.filter((d) => askable(d) && !batchCache.has(batchKey(d))).map((d) => [batchKey(d), d])).values()];
   // a monorepo lockfile is several batches: sent together, or guard runs out of time
   const chunks = Array.from({ length: Math.ceil(missing.length / 1000) }, (_, n) => missing.slice(n * 1000, (n + 1) * 1000));
-  await mapLimit(chunks, 8, async (chunk) => {
+  // one batch without an answer is no answer: do not leave the others running, the process would wait for them
+  const failed = new AbortController();
+  const ask = async (chunk: Dependency[]) => {
     const queries = chunk.map((d) => ({ package: { name: d.name, ecosystem: OSV_ECOSYSTEM[d.ecosystem] }, version: d.version }));
     const ids: string[][] = chunk.map(() => []);
     // Follow next_page_token: a page can be cut short, even empty, and the advisory left out may be the
@@ -96,7 +98,7 @@ export async function queryBatch(deps: readonly Dependency[]): Promise<string[][
     for (let page = 0; pending.length; page++) {
       if (page >= MAX_PAGES) throw new Error("OSV did not finish answering (too many result pages)");
       const body = { queries: pending.map((p) => (p.token ? { ...queries[p.i]!, page_token: p.token } : queries[p.i]!)) };
-      const res = await fetchJson<OsvBatchResponse>(`${OSV}/querybatch`, { method: "POST", body, timeoutMs: 60_000 });
+      const res = await fetchJson<OsvBatchResponse>(`${OSV}/querybatch`, { method: "POST", body, timeoutMs: 60_000, signal: failed.signal });
       const more: typeof pending = [];
       res.results.forEach((r, j) => {
         const { i } = pending[j]!;
@@ -106,7 +108,13 @@ export async function queryBatch(deps: readonly Dependency[]): Promise<string[][
       pending = more;
     }
     chunk.forEach((d, i) => batchCache.set(batchKey(d), ids[i]!));
-  });
+  };
+  await mapLimit(chunks, 8, (chunk) =>
+    ask(chunk).catch((err) => {
+      failed.abort(err);
+      throw err;
+    }),
+  );
   return deps.map((d) => batchCache.get(batchKey(d)) ?? []);
 }
 

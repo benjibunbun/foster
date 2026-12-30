@@ -2,7 +2,7 @@
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve as resolvePath } from "node:path";
 import { parseArgs } from "node:util";
-import { checkPackage, malwareNotice, notFoundHint, parseSpec, unconfirmed, versionExists } from "./lib/check.js";
+import { checkPackage, malwareNotice, notFoundHint, nothingFound, parseSpec, unconfirmed, versionExists } from "./lib/check.js";
 import { applyFixes, installCommand } from "./lib/fix.js";
 import { fosterVersion } from "./lib/http.js";
 import { formatFix, formatMarkdown, formatRecord, formatSarif, formatText, ignoredLines } from "./lib/report.js";
@@ -174,7 +174,9 @@ async function main(argv: string[]): Promise<number> {
       if (values["summary-file"]) appendFileSync(values["summary-file"], formatMarkdown(result) + "\n");
       if (values.sarif) mkdirSync(dirname(resolvePath(values.sarif)), { recursive: true });
       if (values.sarif) writeFileSync(values.sarif, formatSarif(result, fosterVersion(), process.cwd(), values.all));
-      return shouldFail(result.findings, failOn) ? 1 : 0;
+      // not "nothing found": a pull request could hide a package in a lockfile that cannot be read
+      if (result.unreadable) console.error(`foster-oss: could not read ${result.unreadable.join(", ").replace(/\p{Cc}/gu, "?")}`);
+      return result.unreadable ? 3 : shouldFail(result.findings, failOn) ? 1 : 0;
     }
     case "fix": {
       const dir = arg ?? ".";
@@ -214,8 +216,7 @@ async function main(argv: string[]): Promise<number> {
       if (impersonatesFoster(ecosystem, name)) console.log(`NOT FOSTER: ${fosterImpostorMessage(ecosystem, name)}\n`);
       if (result.record) console.log(formatRecord(result.record));
       for (const f of result.findings) console.log(`\n${f.message}`);
-      if (version && !versionMissing && result.findings.length === 0) console.log(`
-${name}@${version}: no known vulnerabilities.`);
+      if (version && !versionMissing && result.findings.length === 0) console.log(`\n${nothingFound(result, `${name}@${version}`)}`);
       if (result.alternatives && result.record && (result.record.status !== "active" || result.record.unpatchedAdvisories.length)) console.log(`
 Consider instead: ${describeAlternatives(result.alternatives)}`);
       for (const w of result.warnings ?? []) console.log(`\nwarning: ${w}`);
@@ -311,6 +312,7 @@ async function runClaudeHook(): Promise<void> {
     if (!["Bash", "PowerShell"].includes(input.tool_name ?? "") || (input.hook_event_name && input.hook_event_name !== "PreToolUse")) return;
     const line = input.tool_input?.command ?? "";
     const cwd = input.cwd || process.cwd();
+    installs = true; // an error while the command is read must ask too
     installs = installsSomething(line, cwd);
     if (!installs) return;
     const result = await guardWithin(line, { cwd }, 25_000);

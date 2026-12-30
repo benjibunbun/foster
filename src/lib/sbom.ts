@@ -110,7 +110,7 @@ export function readSbom(path: string): SbomRead {
       continue;
     }
     const ecosystem = PURL_TYPE[p.type];
-    if (!p.version || isRange(p.version)) {
+    if (!p.version || (ecosystem && isRange(p.version))) {
       if (ecosystem) unversioned[ecosystem] = (unversioned[ecosystem] ?? 0) + 1;
       continue;
     }

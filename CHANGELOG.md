@@ -4,13 +4,17 @@
 
 **Security: `guard` could miss known malware in a lockfile or a requirements file.** Upgrade if you use the hook, or
 `guard` in CI. All earlier versions are affected. `guard` and `scan` now go by what the package manager would
-download, for npm, yarn, pnpm, bun, pip and uv, and what they cannot read is no longer skipped:
+download, for npm, yarn, pnpm, bun, pip and uv, and more of what they cannot read is reported instead of skipped:
 - `guard` asks about a lockfile it cannot read (merge conflict markers are the usual cause), with the reason, and about
   a line of a requirements file it does not understand. Requirements files are read the way pip reads them.
-- Constraints files (`-c`) are checked for known malware, in a requirements file and on the command line.
+- Constraints files (`-c`, uv's `--overrides`) are checked for known malware, in a requirements file and on the command
+  line.
+- Versions that a `pyproject.toml` pins are checked as such. They were looked up as the latest release.
+- `scan` reads the other lockfiles when one of them cannot be read, names it, and exits with 3. It used to stop at the
+  first. It also says how many packages of a `requirements.txt` it left out because they have no exact version.
 - `npm install x` in a fresh clone installs the whole lockfile, so all of it is checked, not only `x`.
-- When OSV answers but the details of an advisory cannot be fetched, known malware is still reported, and `guard` and
-  `scan` say what is missing. One failed request used to discard the whole answer.
+- When OSV answers but the details of an advisory cannot be fetched, malware with a `MAL-` report is still blocked, and
+  for the rest `guard` and `scan` say what is missing. One failed request used to discard the whole answer.
 - An error inside Foster makes the Claude Code hook ask. It used to let the install through without a word.
 
 **The Claude Code hook no longer crashes on Windows** after it has answered (exit code 3221226505, about half the time).
@@ -23,8 +27,9 @@ download, for npm, yarn, pnpm, bun, pip and uv, and what they cannot read is no 
 - SBOMs: the project itself is not checked as if it were a dependency, a version range counts as "no exact version",
   every SPDX `…_DEPENDENCY_OF` relation is read, and so are UTF-16 files.
 
-**Faster.** Look-alike names in a lockfile are found about ten times faster. `scan --since` no longer walks the whole
-folder with git, which never ended where folder links form a loop.
+**Faster.** Look-alike names in a lockfile are found about ten times faster, and very large lockfiles are read in seconds.
+`scan --since` no longer walks the whole folder with git, which could take until its 5-second limit where folder links
+form a loop.
 
 ## 0.11.0
 

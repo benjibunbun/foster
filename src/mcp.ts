@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { checkPackage, malwareNotice, notFoundHint, unconfirmed, versionExists } from "./lib/check.js";
+import { checkPackage, malwareNotice, notFoundHint, nothingFound, unconfirmed, versionExists } from "./lib/check.js";
 import { loadRegistry } from "./lib/data.js";
 import { fosterVersion } from "./lib/http.js";
 import { formatMarkdown, formatRecord } from "./lib/report.js";
@@ -50,7 +50,7 @@ export function createMcpServer(): McpServer {
       if (impersonatesFoster(ecosystem, name)) parts.push(`NOT FOSTER: ${fosterImpostorMessage(ecosystem, name)}`);
       if (r.record) parts.push(formatRecord(r.record));
       for (const f of r.findings) parts.push(f.message);
-      if (version && r.findings.length === 0) parts.push(`${name}@${version}: no known vulnerabilities.`);
+      if (version && r.findings.length === 0) parts.push(nothingFound(r, `${name}@${version}`));
       if (r.alternatives) parts.push(`Consider instead: ${describeAlternatives(r.alternatives)}`);
       for (const w of warnings) parts.push(`Warning: ${w}`);
       if (r.record && (r.record.status === "dead" || r.record.status === "dormant"))

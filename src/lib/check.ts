@@ -20,6 +20,8 @@ export interface CheckResult {
   alternatives?: AlternativeSet;
   /** What could not be looked up. */
   warnings?: string[];
+  /** Why OSV's answer about this version is missing or not complete: no finding then does not mean that there is none. */
+  osvFailed?: string;
 }
 
 /** Parse "name", "name@1.2.3" or "@scope/name@1.2.3", and Java's "group:artifact:1.2.3". */
@@ -46,14 +48,18 @@ export async function checkPackage(ecosystem: Ecosystem, name: string, version?:
   let findings: Finding[] = [];
   let patch: PatchEntry | undefined;
   const warnings: string[] = [];
+  let osvFailed: string | undefined;
   if (version) {
     const dep = { ecosystem, name, version, direct: true, source: "cli" };
     const records = new Map(record && !notFound ? [[indexKey(ecosystem, name), record] as const] : []);
-    findings = await analyzeDependencies([dep], { includeStaged: opts.includeStaged, deep: false, records }, warnings);
+    findings = await analyzeDependencies([dep], { includeStaged: opts.includeStaged, deep: false, records, onOsvFailure: (why) => (osvFailed = why) }, warnings);
     patch = findPatch(await loadRegistry(), dep, opts.includeStaged);
   }
-  return { ecosystem, name, version, record, findings, patch, notFound, alternatives: alternativesFor(ecosystem, name), ...(warnings.length ? { warnings } : {}) };
+  return { ecosystem, name, version, record, findings, patch, notFound, alternatives: alternativesFor(ecosystem, name), ...(warnings.length ? { warnings } : {}), ...(osvFailed ? { osvFailed } : {}) };
 }
+
+/** The line `check` ends with when it found nothing. */
+export const nothingFound = ({ osvFailed }: CheckResult, spec: string): string => (osvFailed ? `${spec}: could not be checked for vulnerabilities.` : `${spec}: no known vulnerabilities.`);
 
 /** Why a Java package may be "not found" although it exists. `similar` is the name that differs only in case. */
 export function notFoundHint(ecosystem: Ecosystem, name: string, similar?: string): string {

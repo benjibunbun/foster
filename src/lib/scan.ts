@@ -7,7 +7,7 @@ import { findPatch, indexByName, indexKey, loadOrphanIndex, loadRegistry, notInI
 import { getPackage, mavenReleases, onMavenCentral } from "./ecosystems.js";
 import { mapLimit } from "./http.js";
 import { findIgnoreRule, loadIgnoreRules, type IgnoreRule } from "./ignore.js";
-import { decodeText, detectLockfiles, isFile, mergeInto, parseGradleLock, readDependencies, readText } from "./lockfile.js";
+import { decodeText, detectLockfiles, isFile, mergeInto, parseGradleLock, readDependencies, readRequirements, readText, unpinned } from "./lockfile.js";
 import { askable, describeForDependency, isInformational, isMalwareRecord, isPatchedBuild, getVulns, namedFixes, openHijack, lowestFixAbove, mavenCoverage, mavenFix, newerReleaseEscapes, plainText, queryBatch, type OsvVuln, type VulnForDependency } from "./osv.js";
 import { compareVersions, rangeIncludes } from "./versions.js";
 import { alternativesFor } from "./replacements.js";
@@ -25,6 +25,8 @@ export interface ScanOptions {
   indexFile?: string;
   /** Maintenance records already known to the caller (key: "ecosystem:name"); they take precedence over the index. */
   records?: Map<string, OrphanRecord>;
+  /** Called when OSV did not answer in full: "nothing found" then says nothing. */
+  onOsvFailure?: (why: string) => void;
   /** Also scan lockfiles in subfolders (monorepos), skipping node_modules, vendor, target, etc. */
   recursive?: boolean;
   /** Only check dependencies added or changed since this git ref (e.g. the base of a pull request). */
@@ -176,6 +178,7 @@ export async function scanProject(dirInput: string, opts: ScanOptions = {}): Pro
   const folders = opts.recursive ? subfolders(dir) : [dir];
   const projectDirs = folders.filter((d) => detectLockfiles(d).length);
   const lockfiles: string[] = [];
+  const unreadable: string[] = [];
   const all: Dependency[] = [];
   let unchanged = 0;
   for (const pd of projectDirs) {
@@ -183,17 +186,38 @@ export async function scanProject(dirInput: string, opts: ScanOptions = {}): Pro
       const prefix = relative(dir, pd).replace(/\\/g, "/");
       const source = prefix ? `${prefix}/${lock.file}` : lock.file;
       lockfiles.push(source);
-      let current = readDependencies(pd, lock);
+      const before = opts.since ? lockfileAt(pd, lock.file, opts.since) : { text: null };
+      let current: Dependency[];
+      let loose: string[] = [];
+      try {
+        current = readDependencies(pd, lock);
+        if (lock.kind === "requirements") loose = unpinned(readRequirements(join(pd, lock.file)));
+      } catch (err) {
+        // The others are still worth reading; the exit code says that this one is missing. Not in a pull request that
+        // leaves the file as it was.
+        if (before.text === null || !sameText(before.text, join(pd, lock.file))) unreadable.push(source);
+        warnings.push(`${source} could not be read, so the packages in it were not checked: ${plainMessage(err)}`);
+        continue;
+      }
       if (opts.since) {
-        const before = lockfileAt(pd, lock.file, opts.since);
         if (before.error) warnings.push(`--since ${opts.since}: ${before.error}; checking every dependency in ${source}`);
         else {
-          const old = new Set(before.text === null ? [] : readDependencies(pd, lock, before.text).map(depKey));
+          let old = new Set<string>();
+          try {
+            if (before.text !== null) {
+              old = new Set(readDependencies(pd, lock, before.text).map(depKey));
+              const known = new Set(lock.kind === "requirements" ? unpinned(before.text) : []);
+              loose = loose.filter((l) => !known.has(l));
+            }
+          } catch (err) {
+            warnings.push(`--since ${opts.since}: ${source} could not be read there (${plainMessage(err)}); checking every dependency in it`);
+          }
           const kept = current.filter((d) => !old.has(depKey(d)));
           unchanged += current.length - kept.length;
           current = kept;
         }
       }
+      if (loose.length) warnings.push(`${loose.length} package(s) in ${source} have no exact version and were not checked`);
       for (const d of current) all.push({ ...d, source });
     }
   }
@@ -239,10 +263,24 @@ export async function scanProject(dirInput: string, opts: ScanOptions = {}): Pro
     findings,
     summary: summarize(findings),
     warnings,
+    ...(unreadable.length ? { unreadable } : {}),
     ...(ignored.length ? { ignored } : {}),
     ...(opts.since ? { since: opts.since, unchangedCount: unchanged } : {}),
   };
 }
+
+/** Is the file what it was in git? Line endings can differ there. */
+function sameText(before: string, path: string): boolean {
+  const lf = (s: string) => s.replace(/\r\n/g, "\n");
+  try {
+    return lf(before) === lf(readText(path));
+  } catch {
+    return false;
+  }
+}
+
+/** The message of a parser, which can quote the file: one line, without control characters. */
+const plainMessage = (err: unknown) => (err as Error).message.replace(/[\p{Cc}\s]+/gu, " ").slice(0, 160);
 
 function depKey(d: Dependency): string {
   return `${d.ecosystem}:${d.name}@${d.version}`;
@@ -318,11 +356,13 @@ export async function analyzeDependencies(listed: Dependency[], opts: ScanOption
       vulnIds = await queryBatch(deps);
     } catch (err) {
       warnings.push(`OSV vulnerability lookup failed, results use bundled data only: ${(err as Error).message}`);
+      opts.onOsvFailure?.((err as Error).message);
     }
   }
   const lost = new Map<string, string>();
   const vulnDetails = await getVulns(vulnIds.flat(), lost);
   if (lost.size) {
+    opts.onOsvFailure?.([...lost.values()][0]!);
     const about = [...new Set(deps.filter((_, i) => vulnIds[i]!.some((id) => lost.has(id))).map((d) => `${d.name}@${d.version}`))];
     warnings.push(`could not fetch vulnerability details: ${[...lost.values()][0]}. What ${lost.size} ${lost.size === 1 ? "advisory says" : "advisories say"} about ${about.slice(0, 5).join(", ")}${about.length > 5 ? ` and ${about.length - 5} more` : ""} is missing from this result`);
   }

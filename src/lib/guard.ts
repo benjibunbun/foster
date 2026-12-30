@@ -5,13 +5,13 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { checkPackage, newestIfRemoved, versionExists, type CheckResult } from "./check.js";
 import { mapLimit } from "./http.js";
-import { detectLockfiles, directCargoNames, directComposerNames, directPythonNames, isFile, parseRequirements, readDependencies, readText, requirementLines, type LockfileInfo } from "./lockfile.js";
+import { declaredPython, detectLockfiles, directCargoNames, directComposerNames, isFile, parseRequirements, pythonProjectName, readDependencies, readRequirements, requirementLines, type LockfileInfo } from "./lockfile.js";
 import { npmInstallRisk, resolveNpmVersion, type InstallRisk } from "./npmrisk.js";
 import { askable, lockfileMalware, malwareReports, queryBatch, type LockedMalware, type MalwareReport } from "./osv.js";
 import { describeAlternatives } from "./replacements.js";
 import type { Dependency, Ecosystem } from "./types.js";
 import { loadAllowList, privateScopeRegistry, type AllowList } from "./allow.js";
-import { commandSources, declaredRemote, hostOf, isTrusted, lockfileDownloads, ownHosts, projectNpmSources, requirementSources, type Source } from "./sources.js";
+import { commandSources, declaredRemote, hostOf, isTrusted, lockfileDownloads, overrideTarget, ownHosts, projectNpmSources, requirementSources, type Source } from "./sources.js";
 import { existsOnRegistry, FOSTER_PACKAGE, fosterImpostorMessage, impersonatesFoster, lookAlike, samePublisher, type LookAlike } from "./typosquat.js";
 
 /**
@@ -360,7 +360,7 @@ function commandStart(args: string[], tool: string): number {
 }
 
 /** Options of a requirements file that name no package. */
-const REQUIREMENT_OPTIONS = /^(-i|--index-url|--extra-index-url|--no-index|-f|--find-links|--(no|only|prefer)-binary|--require-hashes|--pre|--trusted-host|--use-feature|--hash|--(global|install)-option|--config-settings?|--process-dependency-links|--(no-)?use-wheel|-Z|--always-unzip|--allow-[a-z-]+)(?=[ =]|$)|^-[if]\S/;
+const REQUIREMENT_OPTIONS = /^(-i|--index-url|--extra-index-url|--no-index|-f|--find-links|--(no|only|prefer)-binary|--(no-)?require-hashes|--pre|--all-releases|--only-final|-C|--trusted-host|--use-feature|--hash|--(global|install)-option|--config-settings?|--process-dependency-links|--(no-)?use-wheel|-Z|--always-unzip|--allow-[a-z-]+)(?=[ =]|$)|^-[if]\S/;
 
 type RequirementKind = "requirement" | "file" | "constraint" | "editable" | "unknown";
 
@@ -371,7 +371,7 @@ type RequirementKind = "requirement" | "file" | "constraint" | "editable" | "unk
 export function requirementEntries(path: string): { kind: RequirementKind; value: string }[] {
   let lines: string[];
   try {
-    lines = requirementLines(readText(path));
+    lines = requirementLines(readRequirements(path));
   } catch {
     return [];
   }
@@ -387,7 +387,7 @@ export function requirementEntries(path: string): { kind: RequirementKind; value
 const LOCAL_OR_URL = /^(\.{0,2}\/|~\/|[a-zA-Z]:\\|file:|link:|workspace:|git(\+|:)|https?:|github:|gitlab:|bitbucket:|ssh:)|\.(tgz|tar\.gz|whl|zip|gem)$/i;
 
 /** Code fetched from a URL or a git host, not from the registry. */
-const REMOTE = /^(git(\+[a-z]+)?:|git@|https?:\/\/|github:|gitlab:|bitbucket:|ssh:\/\/)/i;
+const REMOTE = /^(git(\+[a-z]+)?:|(hg|svn|bzr)\+|git@|https?:\/\/|github:|gitlab:|bitbucket:|ssh:\/\/)/i;
 /** A tarball on the npm registry itself names the package and version: check those. */
 const NPM_TARBALL = /^https?:\/\/registry\.(?:npmjs\.org|yarnpkg\.com)\/((?:@[^/]+\/)?[^/]+)\/-\/[^/]+?-(\d+\.\d+\.\d+[^/]*?)\.tgz$/i;
 const NPM_NAME = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/i;
@@ -427,12 +427,18 @@ function exact(v: string | undefined): string | undefined {
   return /^\d+(\.\d+)*([-.+][0-9A-Za-z.+-]+)?$/.test(clean) ? clean : undefined;
 }
 
-function pipSpec(spec: string): RequestedPackage | null {
-  // "git+https://...", "pkg @ https://..." fetch code that no index covers
-  if (REMOTE.test(spec) || /^[A-Za-z0-9._-]+\s*@\s*(git\+|https?:)/.test(spec)) return { ecosystem: "pypi", name: spec, remote: true, spec };
-  if (LOCAL_OR_URL.test(spec) || spec.includes("://") || spec.startsWith("-") || spec === ".") return null;
+/** One clause of a version range. The characters of the operator are not in what follows: or a long range takes minutes. */
+const PIP_CLAUSE = String.raw`(?:===|[=!<>~]=|[<>=]) ?[^\s;,=][^\s;,]*`;
+const PIP_REQUIREMENT = new RegExp(String.raw`^([A-Za-z0-9][A-Za-z0-9._-]*) ?(\[[^\]]*\])? ?(${PIP_CLAUSE}(?: ?, ?${PIP_CLAUSE})*)? ?,? ?(;.*)?$`);
+
+function pipSpec(written: string): RequestedPackage | null {
+  // pip also accepts "name (==1.0)"
+  const spec = written.replace(/\s+/g, " ").trim().replace(/^([A-Za-z0-9._-]+ ?(?:\[[^\]]*\])?) ?\(([^()]*)\)/, "$1$2");
+  // "git+https://...", "pkg[extra] @ https://..." fetch code that no index covers
+  if (REMOTE.test(spec) || /^[A-Za-z0-9._-]+ ?(\[[^\]]*\])? ?@ ?(?!file:)[a-z][a-z0-9+.-]*:/i.test(spec)) return { ecosystem: "pypi", name: spec, remote: true, spec };
+  if (LOCAL_OR_URL.test(spec) || spec.split(";")[0]!.includes("://") || spec.startsWith("-") || spec === ".") return null;
   // the whole token must be a requirement: a name cut short by an escape (xlsx\writr) is not the name
-  const m = spec.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(\[[^\]]*\])?\s*((?:[=!<>~]=?=?|===)\s*[^\s;,]+(?:\s*,\s*[=!<>~]=?=?\s*[^\s;,]+)*)?\s*(;.*)?$/);
+  const m = PIP_REQUIREMENT.exec(spec);
   if (!m?.[1]) return null;
   const constraint = m[3]?.replace(/\s+/g, "");
   const pin = constraint && /^===?[^,*]+$/.test(constraint) ? exact(constraint.replace(/^===?/, "")) : undefined;
@@ -590,6 +596,9 @@ const NPX_RUNNERS: Record<string, string[]> = {
   "dotenv-cli": ["-e", "-v", "-c"],
   "env-cmd": ["-f", "--file", "-e", "--environments", "-r", "--rc-file"],
 };
+
+// "constructor" is not in these tables, whatever Object.prototype says
+for (const table of [VALUE_FLAGS, GLOBAL_VALUE_FLAGS, WRAPPERS, NPX_RUNNERS]) Object.setPrototypeOf(table, null);
 
 const assignment = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
 
@@ -1015,12 +1024,13 @@ export function parseCommand(
         else if (kind === "editable") editable(value);
         else if (localProject(value)) projectInstall(value);
         else if (kind === "unknown") unread(`the line "${value}"`, "is one Foster does not understand");
-        else if (!parseRequirements(value).length && !pip(value) && !LOCAL_OR_URL.test(value) && !/[\\/]|^\./.test(value)) unread(`the line "${value}"`, "is one Foster does not understand");
+        else if (!parseRequirements(value).length && !pip(value) && !LOCAL_OR_URL.test(value) && !/^[^;]*[\\/]|^\./.test(value)) unread(`the line "${value}"`, "is one Foster does not understand");
       }
     };
-    // "-c file" picks the version of what is named: its pins are checked like a requirements file's
+    // "-c file" and uv's "--overrides file" pick the version of what is named: their pins are checked like a requirements file's
     const constraints = (tool: string, a: string[]) => {
-      for (const file of flagValues(a, "-c", "--constraint", "--constraints")) lock(`${tool} -c`, "pypi", undefined, file);
+      const set = (tool.startsWith("uv") ? ["UV_CONSTRAINT", "UV_OVERRIDE"] : ["PIP_CONSTRAINT"]).flatMap((name) => env.get(name)?.split(/\s+/).filter(Boolean) ?? []);
+      for (const file of [...flagValues(a, "-c", "--constraint", "--constraints", "--override", "--overrides"), ...set]) lock(`${tool} -c`, "pypi", undefined, file);
     };
     // npm ci and --frozen-lockfile / --immutable installs use the lockfile as it is; others may rewrite it
     const frozen = (cmd === "npm" && !!sub && NPM_LOCKED.includes(sub)) || args.some((a) => ["--frozen-lockfile", "--immutable", "--immutable-cache"].includes(a));
@@ -1144,11 +1154,14 @@ export function parseCommand(
     else if (cmd === "uvx" || (cmd === "uv" && sub === "tool" && (args[0] === "run" || args[0] === "install"))) {
       // uvx x, uv tool run x, uv tool install x; --from / --with name the packages too
       const runArgs = cmd === "uvx" ? rest : args.slice(1);
+      const start = commandStart(runArgs, "uv");
+      constraints(cmd === "uvx" ? "uvx" : `uv tool ${args[0]}`, args[0] === "install" || start < 0 ? runArgs : runArgs.slice(0, start)); // what follows the name belongs to the tool
       flagValues(runArgs, "--with", "-w", "--from").forEach((s) => s.split(",").forEach(pip));
       if (!flagValue(runArgs, "--from") || args[0] === "install") positional(runArgs, "uv").slice(0, 1).forEach(pip);
     } else if (cmd === "uv" && sub === "run") {
       // uv run syncs the project from uv.lock, then runs the command: --with adds packages for this run
       flagValues(args, "--with", "-w").forEach((s) => s.split(",").forEach(pip));
+      constraints("uv run", []);
       lock("uv run", "pypi", flagValue(args, "--directory", "--project"));
       const cmdAt = commandStart(args, "uv");
       if (cmdAt >= 0) nested(commandLineFrom(args.slice(cmdAt)));
@@ -1239,7 +1252,10 @@ export function parseCommand(
 }
 
 /** "npm install x" adds x to what is installed. In a fresh clone it installs everything in the lockfile too. */
-const alreadyInstalled = (install: LockfileInstall): boolean => !!install.named && existsSync(join(install.dir, "node_modules"));
+const alreadyInstalled = (install: LockfileInstall): boolean =>
+  !!install.named &&
+  // Yarn's Plug'n'Play has no node_modules. Its .pnp.cjs says nothing: it can be part of the repository.
+  ["node_modules", ".yarn/install-state.gz"].some((sign) => existsSync(join(install.dir, sign)));
 
 export interface LockedDependencies {
   files: string[];
@@ -1550,7 +1566,7 @@ export function manifestPackages(dir: string, why = "no lockfile"): RequestedPac
     if (/^(file:|link:|workspace:|portal:|patch:|\.{0,2}\/|~\/|\$|-$)/.test(spec)) return;
     const key = `${name}@${spec}`;
     if (out.has(key)) return;
-    const remote = REMOTE.test(spec) || /^[\w.-]+\/[\w.-]+(#.*)?$/.test(spec);
+    const remote = (REMOTE.test(spec) && !NPM_TARBALL.test(spec)) || /^[\w.-]+\/[\w.-]+(#.*)?$/.test(spec);
     const r: RequestedPackage | null = remote ? { ecosystem: "npm", name, remote: true, spec } : npmSpec(key);
     if (r) out.set(key, { ...r, fromManifest: true, spec: `${key} (${where}, ${why})` });
   };
@@ -1583,13 +1599,14 @@ export function manifestPackages(dir: string, why = "no lockfile"): RequestedPac
 /**
  * What a Python, Rust, PHP or Ruby install resolves from the project's manifest when it has no lockfile
  * (or reads the manifest by design, as `pip install .` does): pyproject.toml/Pipfile, Cargo.toml,
- * composer.json, Gemfile. Names only; each is checked at the version the registry would hand out.
+ * composer.json, Gemfile. Each is checked at the version the registry would hand out, or the one a Python project pins.
  */
 export function otherManifestPackages(dir: string, ecosystem: Ecosystem, why = "no lockfile"): RequestedPackage[] {
   let names: Iterable<string> = [];
+  let pinned: { name: string; version?: string }[] = [];
   let file = "";
   if (ecosystem === "pypi") {
-    names = directPythonNames(dir);
+    pinned = declaredPython(dir);
     file = existsSync(join(dir, "pyproject.toml")) ? "pyproject.toml" : "Pipfile";
   } else if (ecosystem === "cargo") {
     names = directCargoNames(dir);
@@ -1605,7 +1622,8 @@ export function otherManifestPackages(dir: string, ecosystem: Ecosystem, why = "
       names = [];
     }
   }
-  return [...new Set(names)].map((name) => ({ ecosystem, name, fromManifest: true, spec: `${name} (${file}, ${why})` }));
+  const all = [...pinned, ...[...names].map((name) => ({ name, version: undefined }))];
+  return [...new Map(all.map((d) => [`${d.name}@${d.version ?? ""}`, d])).values()].map(({ name, version }) => ({ ecosystem, name, ...(version ? { version } : {}), fromManifest: true, spec: `${name} (${file}, ${why})` }));
 }
 
 /**
@@ -1622,18 +1640,6 @@ export function lifecyclePackages(dir: string): RequestedPackage[] {
     for (const r of parseCommand(script, dir, 1).packages) out.push({ ...r, spec: `${r.spec} (package.json "${hook}" script)` });
   }
   return out;
-}
-
-/** The package a key of npm overrides, yarn resolutions or pnpm overrides applies to ("**\/a/ms@^1" → ms). */
-function overrideTarget(key: string, style: "npm" | "yarn" | "pnpm"): string {
-  let k = key;
-  if (style === "pnpm") k = k.split(">").pop()!;
-  if (style === "yarn") {
-    const parts = k.split("/");
-    k = parts.length >= 2 && parts[parts.length - 2]!.startsWith("@") ? parts.slice(-2).join("/") : parts[parts.length - 1]!;
-  }
-  const at = k.lastIndexOf("@");
-  return at > 0 ? k.slice(0, at) : k;
 }
 
 /** [package, replacement spec, field] for every override in a root package.json. */
@@ -1908,6 +1914,8 @@ export async function guardCommand(
   // Packages named on the command line are checked as such; the project's own copy of them is not.
   const named = new Set(parsed.packages.map((p) => `${p.ecosystem}:${p.name}`));
   const notNamed = (p: RequestedPackage) => !named.has(`${p.ecosystem}:${p.name}`);
+  // "pip install ./core ./api": what api calls "core" is the folder next to it, not a package on PyPI
+  const siblings = new Set(parsed.lockfiles.flatMap((l) => (l.manifest ? (pythonProjectName(l.dir) ?? []) : [])));
   for (const install of parsed.lockfiles) {
     const kept = alreadyInstalled(install);
     const locked: LockedDependencies = install.manifest ? { files: [], deps: [], unreadable: [] } : lockedDependencies(install);
@@ -1927,7 +1935,7 @@ export async function guardCommand(
     if (install.ecosystem === "npm" && !install.file) requested.push(...lifecyclePackages(install.dir).filter(notNamed));
     // pip install . reads pyproject.toml; poetry/composer/cargo/bundle without a lockfile resolve the manifest
     if (install.ecosystem !== "npm" && !install.file && (install.manifest || locked.files.length === 0)) {
-      requested.push(...otherManifestPackages(install.dir, install.ecosystem, install.manifest ? "installed from the project" : "no lockfile").filter(notNamed));
+      requested.push(...otherManifestPackages(install.dir, install.ecosystem, install.manifest ? "installed from the project" : "no lockfile").filter((p) => notNamed(p) && !(install.manifest && siblings.has(p.name))));
       if (install.manifest) continue;
     }
     // No lockfile npm/pnpm/yarn/bun can read: they resolve package.json instead, so check those packages.
@@ -2092,17 +2100,20 @@ export async function guardCommand(
  */
 export async function guardWithin(line: string, options: GuardOptions = {}, ms = 30_000): Promise<GuardResult & { timedOut?: boolean }> {
   let timer: NodeJS.Timeout | undefined;
+  const started = performance.now();
   const late = new Promise<GuardResult & { timedOut: boolean }>((done) => {
-    timer = setTimeout(
-      () =>
-        done({
-          decision: "allow",
-          verdicts: [],
-          timedOut: true,
-          message: `Foster guard: could not finish checking within ${Math.round(ms / 1000)} s (slow or blocked network). Nothing was verified: treat it like an ask.`,
-        }),
-      ms,
-    );
+    timer = setTimeout(() => {
+      // a timer that fires far too late: not the network, but a file in the project kept Foster busy all that time
+      const busy = performance.now() - started > ms + 3_000;
+      done({
+        decision: busy ? "ask" : "allow",
+        verdicts: [],
+        timedOut: true,
+        message: busy
+          ? "Foster guard: reading this project's files took too long, so nothing was verified. A lockfile or requirements file here is not a normal one: look at it before you install."
+          : `Foster guard: could not finish checking within ${Math.round(ms / 1000)} s (slow or blocked network). Nothing was verified: treat it like an ask.`,
+      });
+    }, ms);
     timer.unref();
   });
   try {

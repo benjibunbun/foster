@@ -66,7 +66,7 @@ Install scripts are questions, not blocks: native modules run them too. A typica
 seconds, and guard **fails open**: if the registry or OSV can't be reached, the install goes ahead and guard says
 which packages it **could not check** (known malware is still looked up on OSV when the package index is down).
 It gives up after 30 s rather than holding an agent. Only the network fails open. What guard cannot read is an ask,
-not a silent pass: a name it cannot see (`npm i $PKG`, `xargs npm i`), a lockfile with merge conflict markers, a line
+not a silent pass: a name it cannot see (`npm i $PKG`, `xargs npm i`), a lockfile it cannot parse (often merge conflict markers), a line
 of a requirements file it does not understand, or an error in Foster itself.
 
 ### What guard reads

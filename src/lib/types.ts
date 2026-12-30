@@ -147,6 +147,8 @@ export interface ScanResult {
   findings: Finding[];
   /** Data sources that could not be reached; results may be incomplete. */
   warnings: string[];
+  /** Lockfiles that are there but could not be read, so nothing in them was checked. */
+  unreadable?: string[];
   /** When set, only dependencies added or changed since this git ref were checked. */
   since?: string;
   /** Packages skipped because they were already present at `since`. */

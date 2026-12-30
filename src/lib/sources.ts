@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { pnpmLockDocument, readText, requirementLines, yarnResolution } from "./lockfile.js";
+import { isFile, lockedFolder, pnpmLockDocument, readRequirements, readText, requirementLines, yarnResolution } from "./lockfile.js";
 import type { Ecosystem } from "./types.js";
 
 /**
@@ -319,7 +319,7 @@ export function requirementSources(file: string, seen = new Set<string>()): Sour
   const out: Source[] = [];
   let lines: string[] = [];
   try {
-    lines = requirementLines(read(path));
+    if (isFile(path)) lines = requirementLines(readRequirements(path));
   } catch {
     // unreadable: the version check reports it
   }
@@ -408,7 +408,7 @@ export function lockfileDownloads(dir: string): Download[] {
     try {
       const lock = JSON.parse(read(join(dir, file)) || "{}") as { packages?: Record<string, { resolved?: unknown; link?: boolean }>; dependencies?: Record<string, unknown> };
       if (lock.packages) {
-        for (const [key, entry] of Object.entries(lock.packages)) if (key && !entry.link) add(key.split("node_modules/").pop()!, entry.resolved, file);
+        for (const [key, entry] of Object.entries(lock.packages)) if (key && !entry.link) add(lockedFolder(key) ?? key, entry.resolved, file);
       } else {
         const walk = (deps: Record<string, unknown>) => {
           for (const [name, d] of Object.entries(deps as Record<string, { resolved?: unknown; version?: unknown; dependencies?: Record<string, unknown> }>)) {
@@ -429,7 +429,7 @@ export function lockfileDownloads(dir: string): Download[] {
     const classic = /^\s+resolved\s+"?([^"\s]+)/.exec(line);
     if (classic) add(current, classic[1], "yarn.lock");
     const berry = /^\s+resolution:\s+"?((?:@[^/@"]+\/)?[^@"\s]+)@([^"]+)/.exec(line);
-    if (berry) add(berry[1]!, yarnResolution(line)?.url ?? berry[2], "yarn.lock");
+    if (berry) add(berry[1]!, yarnResolution(`${berry[1]}@${berry[2]}`)?.url ?? berry[2], "yarn.lock");
   }
   // parsing a large pnpm lockfile takes seconds: only one that names a download has anything to say
   const pnpm = read(join(dir, "pnpm-lock.yaml"));
@@ -455,6 +455,18 @@ export function lockfileDownloads(dir: string): Download[] {
   return out;
 }
 
+/** The package a key of npm overrides, yarn resolutions or pnpm overrides applies to ("**\/a/ms@^1" → ms). */
+export function overrideTarget(key: string, style: "npm" | "yarn" | "pnpm"): string {
+  let k = key;
+  if (style === "pnpm") k = k.split(">").pop()!;
+  if (style === "yarn") {
+    const parts = k.split("/");
+    k = parts.length >= 2 && parts[parts.length - 2]!.startsWith("@") ? parts.slice(-2).join("/") : parts[parts.length - 1]!;
+  }
+  const at = k.lastIndexOf("@");
+  return at > 0 ? k.slice(0, at) : k;
+}
+
 /** "github:org/repo", "org/repo#v1", a git URL or a tarball URL: the host a package.json spec downloads from. */
 export function specHost(spec: string): string | null {
   const forge = /^(github|gitlab|bitbucket):/i.exec(spec);
@@ -478,8 +490,7 @@ export function declaredRemote(dir: string): Set<string> {
       for (const field of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "resolutions", "overrides"]) {
         for (const [key, spec] of Object.entries(pkg[field] ?? {})) {
           const host = typeof spec === "string" ? specHost(spec) : null;
-          // resolutions keys can be paths: "**/ms", "a/b"
-          if (host) declared.add(`${/(?:@[^/]+\/)?[^/@]+(?=@[^/]*$|$)/.exec(key)?.[0] ?? key} ${host}`);
+          if (host) declared.add(`${overrideTarget(key, "yarn")} ${host}`);
         }
       }
     } catch {
