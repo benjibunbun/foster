@@ -221,7 +221,7 @@ const reportText = (v: ReportText) => v.summary || (v.details ?? "").trim().spli
 export function openHijack(v: ReportText & Pick<OsvVuln, "affected">): string | undefined {
   const text = reportText(v);
   if (MALWARE_PACKAGE.test(text) || !BACKDOORED_RELEASE.test(text)) return undefined;
-  const from = (v.affected ?? []).flatMap((a) => a.ranges ?? []).map((r) => r.events?.at(-1)?.introduced).find((x) => x !== undefined);
+  const from = (v.affected ?? []).flatMap((a) => a.ranges ?? []).filter((r) => r.type !== "GIT").map((r) => r.events?.at(-1)?.introduced).find((x) => x !== undefined);
   return from?.replace(/-0$/, "").replace(/^0\.0\.0$/, "0"); // RustSec writes "0.3.10-0" for 0.3.10
 }
 

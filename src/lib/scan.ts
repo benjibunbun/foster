@@ -8,7 +8,7 @@ import { getPackage } from "./ecosystems.js";
 import { mapLimit } from "./http.js";
 import { findIgnoreRule, loadIgnoreRules, type IgnoreRule } from "./ignore.js";
 import { detectLockfiles, mergeInto, readDependencies } from "./lockfile.js";
-import { describeForDependency, isInformational, getVulns, openHijack, lowestFixAbove, newerReleaseEscapes, queryBatch, type OsvVuln, type VulnForDependency } from "./osv.js";
+import { describeForDependency, isInformational, isMalwareRecord, getVulns, openHijack, lowestFixAbove, newerReleaseEscapes, queryBatch, type OsvVuln, type VulnForDependency } from "./osv.js";
 import { compareVersions, rangeIncludes } from "./versions.js";
 import { alternativesFor } from "./replacements.js";
 import type { AdvisorySummary, Dependency, Finding, FindingSummary, IgnoredAdvisory, MaintenanceStatus, OrphanRecord, ScanResult, Severity } from "./types.js";
@@ -221,7 +221,7 @@ export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions 
       const v = vulnDetails.get(id);
       if (!v || v.withdrawn || isInformational(v)) continue;
       const hijacked = openHijack(v);
-      if (hijacked !== undefined && hijacked !== "0" && compareVersions(hijacked, dep.version) !== 0) continue; // a later, clean release
+      if (hijacked !== undefined && hijacked !== "0" && compareVersions(hijacked, dep.version) !== 0 && !isMalwareRecord(v)) continue; // a later, clean release
       vulns.push(describeForDependency(v, dep));
     }
     // from git or a URL: the registry's advisories and status describe another artefact. Known malware stays.
