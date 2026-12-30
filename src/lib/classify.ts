@@ -43,8 +43,7 @@ export function classify(pkg: RawPackage, now: Date = new Date()): Classificatio
   // Still releasing, but not from the archived repository: the project moved and only the link is old. A release soon
   // after the last push says little, because that date can lag: then the registry must name another host (codeberg.org).
   const gap = releaseAge !== null && releaseAge <= 365 && pushAge !== null ? pushAge - releaseAge : 0;
-  const [linked, archivedAt] = [host(pkg.repository_url), host(repo.html_url)];
-  const moved = gap > 365 || (gap > 30 && linked !== undefined && linked !== archivedAt);
+  const moved = gap > 365 || (gap > 30 && linksElsewhere(pkg));
   if (repo.archived && !moved) {
     return { status: "dead", reasons: ["source repository is archived"] };
   }
@@ -82,6 +81,8 @@ export function classify(pkg: RawPackage, now: Date = new Date()): Classificatio
 
   return { status: "active", reasons: [] };
 }
+
+const linksElsewhere = (pkg: RawPackage) => host(pkg.repository_url) !== undefined && host(pkg.repository_url) !== host(pkg.repo_metadata?.html_url);
 
 const host = (url: string | null | undefined) => /^(?:git\+)?https?:\/\/(?:www\.)?([^/]+)/i.exec(url ?? "")?.[1]?.toLowerCase();
 
@@ -182,6 +183,8 @@ const STATUS_WEIGHT: Record<MaintenanceStatus, number> = { dead: 3, dormant: 2, 
 /** Build an Orphan Index row from a raw ecosyste.ms package record. */
 export function toOrphanRecord(pkg: RawPackage, ecosystem: Ecosystem, now: Date = new Date()): OrphanRecord {
   const { status, reasons } = classify(pkg, now);
+  // alive although its repository is archived: the address the registry gives is the current one
+  const moved = pkg.repo_metadata?.archived && status === "active" && linksElsewhere(pkg);
   const advisories = unpatchedAdvisories(pkg, ecosystem);
   const dependentRepos = pkg.dependent_repos_count ?? null;
   const dependentPackages = pkg.dependent_packages_count ?? null;
@@ -199,8 +202,8 @@ export function toOrphanRecord(pkg: RawPackage, ecosystem: Ecosystem, now: Date 
     dependentPackages,
     latestVersion: pkg.latest_release_number ?? null,
     latestReleaseAt: pkg.latest_release_published_at ?? null,
-    repoUrl: [pkg.repo_metadata?.html_url, pkg.repository_url].find((u) => host(u)) ?? null, // some Java packages say "private"
-    archived: Boolean(pkg.repo_metadata?.archived),
+    repoUrl: [moved ? pkg.repository_url?.replace(/^git\+|\.git$/g, "") : pkg.repo_metadata?.html_url, pkg.repository_url].find((u) => host(u)) ?? null, // some Java packages say "private"
+    archived: Boolean(pkg.repo_metadata?.archived && !moved),
     lastPushAt: pkg.repo_metadata?.pushed_at ?? null,
     publishers: Array.isArray(pkg.maintainers) ? pkg.maintainers.length : null,
     ...(pkg.funding_links?.length ? { funding: [...new Set(pkg.funding_links)] } : {}),

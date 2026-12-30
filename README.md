@@ -378,7 +378,7 @@ What the findings mean:
 | `MALWARE` | This exact version is a known malicious package or hijacked release ([OSV](https://osv.dev), OpenSSF malicious-packages). Remove it and rotate credentials. Fails the scan by default. |
 | `PATCH READY` | A published drop-in patch exists for this exact version. Run `foster-oss fix`. |
 | `ORPHANED+VULN` | Known vulnerability, no fix anywhere, package dead or dormant. Prefer an alternative, or [nominate it](https://github.com/foster-oss/foster/issues/new?template=adopt.yml). |
-| `NO FIX YET` | Known vulnerability with no release yet, but the package looks maintained. |
+| `NO FIX YET` | Known vulnerability with no release yet, but the package looks maintained. When an upgrade fixes others, this and `ORPHANED+VULN` name that version too. |
 | `UPGRADE` | Fixed upstream. Just upgrade. |
 | `ORPHANED` | Widely used and unmaintained, no known vulnerability. Shown with `--all`. |
 

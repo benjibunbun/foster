@@ -118,7 +118,7 @@ describe("direct and transitive in reports", () => {
 
   it("markdown and SARIF carry the relation", () => {
     const md = formatMarkdown(result);
-    expect(md).toContain("`devalue@1.0.0` <sub>transitive, via astro</sub>");
+    expect(md).toContain("`devalue@1.0.0` <sub>transitive, via `astro`</sub>");
     expect(md).toContain("Vulnerable, fixed upstream: just upgrade (3: 1 direct, 2 transitive)");
     expect(md).toContain("Widely used but unmaintained (4: 1 direct, 3 transitive)");
     const sarif = JSON.parse(formatSarif(result, "0.0.0", "/p"));

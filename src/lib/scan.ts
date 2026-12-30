@@ -1,14 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, statSync, type Dirent } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { readdirSync, statSync, type Dirent } from "node:fs";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { readSbom } from "./sbom.js";
 import { maxSeverity, toOrphanRecord } from "./classify.js";
-import { findPatch, indexByName, indexKey, loadOrphanIndex, loadRegistry, type PatchRegistry } from "./data.js";
+import { findPatch, indexByName, indexKey, loadOrphanIndex, loadRegistry, notInIndex, type PatchRegistry } from "./data.js";
 import { getPackage, mavenReleases, onMavenCentral } from "./ecosystems.js";
 import { mapLimit } from "./http.js";
 import { findIgnoreRule, loadIgnoreRules, type IgnoreRule } from "./ignore.js";
-import { detectLockfiles, mergeInto, readDependencies } from "./lockfile.js";
-import { describeForDependency, isInformational, isMalwareRecord, isPatchedBuild, getVulns, namedFixes, openHijack, lowestFixAbove, mavenFix, newerReleaseEscapes, queryBatch, type OsvVuln, type VulnForDependency } from "./osv.js";
+import { detectLockfiles, isFile, mergeInto, readDependencies, readText } from "./lockfile.js";
+import { askable, describeForDependency, isInformational, isMalwareRecord, isPatchedBuild, getVulns, namedFixes, openHijack, lowestFixAbove, mavenCoverage, mavenFix, newerReleaseEscapes, plainText, queryBatch, type OsvVuln, type VulnForDependency } from "./osv.js";
 import { compareVersions, rangeIncludes } from "./versions.js";
 import { alternativesFor } from "./replacements.js";
 import type { AdvisorySummary, Dependency, Ecosystem, Finding, FindingSummary, IgnoredAdvisory, MaintenanceStatus, OrphanRecord, ScanResult, Severity } from "./types.js";
@@ -78,6 +78,30 @@ export function projectDir(dirInput: string): string {
   return dir;
 }
 
+/** A folder name comes from the repository: not as markdown, and not as shell code in a command to paste. */
+const shownPath = (path: string) => path.replace(/\\/g, "/").replace(/[^\p{L}\p{N} ./@+~:_-]/gu, "?");
+
+/**
+ * Java build files whose dependencies nobody looked at, nearest to the root first. Most Java projects have no lockfile,
+ * and a build file does not say which versions end up installed. With `since`, only those that changed.
+ */
+function uncheckedJava(folders: string[], since?: string): string[] {
+  const has = (d: string, f: string) => isFile(join(d, f));
+  const poms = folders.filter((d) => has(d, "pom.xml"));
+  const files = folders.flatMap((d) => {
+    if (has(d, "gradle.lockfile")) return [];
+    // a pom.xml under another one is a module of that build
+    if (has(d, "pom.xml")) return poms.some((p) => p !== d && d.startsWith(p + sep)) ? [] : [join(d, "pom.xml")];
+    const gradle = ["build.gradle", "build.gradle.kts"].map((f) => join(d, f)).find((f) => isFile(f) && /\bdependencies\b/.test(readText(f)));
+    if (gradle) return [gradle];
+    // only the root was asked for: its subprojects hold the dependencies
+    return folders.length === 1 ? ["settings.gradle", "settings.gradle.kts"].map((f) => join(d, f)).filter(isFile).slice(0, 1) : [];
+  });
+  const depth = (f: string) => f.split(sep).length;
+  const lines = (text?: string | null) => text?.replace(/\r\n/g, "\n");
+  return files.filter((f) => !since || lines(lockfileAt(dirname(f), basename(f), since).text) !== lines(readText(f))).sort((a, b) => depth(a) - depth(b));
+}
+
 export async function scanProject(dirInput: string, opts: ScanOptions = {}): Promise<ScanResult> {
   const dir = projectDir(dirInput);
   const warnings: string[] = [];
@@ -110,15 +134,16 @@ export async function scanProject(dirInput: string, opts: ScanOptions = {}): Pro
       `no supported lockfile found${opts.recursive ? " in this folder or its subfolders" : " (use --recursive for monorepos)"}: package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lock, uv.lock, poetry.lock, Pipfile.lock, requirements.txt, Cargo.lock, go.mod, Gemfile.lock, composer.lock, gradle.lockfile`,
     );
   }
-  // Most Java projects have no lockfile, and their build files do not say which versions end up installed.
-  const javaBuild = lockfiles.some((f) => f.endsWith("gradle.lockfile"))
-    ? undefined
-    : folders.flatMap((d) => ["pom.xml", "build.gradle", "build.gradle.kts"].map((f) => join(d, f))).find((f) => existsSync(f));
-  if (javaBuild) {
-    const file = relative(dir, javaBuild).replace(/\\/g, "/");
-    const folder = file.slice(0, file.lastIndexOf("/") + 1);
-    const how = file.endsWith("pom.xml") ? `run \`mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom\`${folder && ` in ${folder}`}, then \`foster-oss scan --sbom ${folder}target/bom.json\`` : "turn on Gradle's dependency locking (gradle.lockfile), or write an SBOM with the CycloneDX plugin and use `foster-oss scan --sbom <file>`";
-    warnings.push(`Java dependencies were not checked: ${file} does not list the versions that get installed. To check them, ${how}`);
+  const java = uncheckedJava(folders, opts.since);
+  if (java.length) {
+    const shown = java.slice(0, 3).map((f) => shownPath(relative(dir, f)));
+    const pom = java.find((f) => f.endsWith("pom.xml"));
+    const folder = pom && shownPath(relative(dir, dirname(pom)));
+    const bom = pom && shownPath(relative(process.cwd(), join(dirname(pom), "target", "bom.json")));
+    const how = pom
+      ? `run \`mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom\`${folder && ` in ${folder}`}, then \`foster-oss scan --sbom ${/ /.test(bom!) ? `"${bom}"` : bom}\``
+      : "turn on Gradle's dependency locking (gradle.lockfile), or write an SBOM with the CycloneDX plugin and use `foster-oss scan --sbom <file>`";
+    warnings.push(`Java dependencies were not checked: ${shown.join(", ")}${java.length > 3 ? ` and ${java.length - 3} more` : ""} ${java.length === 1 ? "does" : "do"} not list the versions that get installed. To check them, ${how}`);
   }
   // The same package version used by several sub-projects is reported once (first lockfile wins).
   const merged = new Map<string, Dependency>();
@@ -137,7 +162,7 @@ export async function scanProject(dirInput: string, opts: ScanOptions = {}): Pro
     dir,
     scannedAt: new Date().toISOString(),
     lockfiles,
-    dependencyCount: deps.length,
+    dependencyCount: deps.filter(askable).length,
     findings,
     summary: summarize(findings),
     warnings,
@@ -183,7 +208,7 @@ export async function scanSbom(file: string, opts: ScanOptions = {}): Promise<Sc
     dir: dirname(path),
     scannedAt: new Date().toISOString(),
     lockfiles: [basename(path)],
-    dependencyCount: sbom.dependencies.length,
+    dependencyCount: sbom.dependencies.filter(askable).length,
     findings,
     summary: summarize(findings),
     warnings,
@@ -191,15 +216,11 @@ export async function scanSbom(file: string, opts: ScanOptions = {}): Promise<Sc
   };
 }
 
-/** Control characters, spaces, quotes and pipes are in no registry's names or versions, nor is a version of 10,000 dashes. */
-const plausible = (s: string, max: number) => s.length <= max && /^[^\s`|<>\p{Cc}\p{Cf}\p{Cs}]+$/u.test(s);
-
 export async function analyzeDependencies(listed: Dependency[], opts: ScanOptions = {}, warnings: string[] = [], ignored: IgnoredAdvisory[] = []): Promise<Finding[]> {
-  // A lockfile in a pull request can hold anything. One such entry makes OSV refuse the whole request, and with it the
-  // check of every other package; the rest would end up in a terminal or a pull request comment.
-  const deps = listed.filter((d) => plausible(d.name, 512) && plausible(d.version, 256));
+  // left out altogether: these names would end up in a terminal or a pull request comment
+  const deps = listed.filter(askable);
   if (deps.length < listed.length) warnings.push(`${listed.length - deps.length} package(s) have a name or version that no registry accepts and were not checked`);
-  for (const d of deps) if (d.via) d.via = d.via.filter((v) => plausible(v, 512));
+  for (const d of deps) if (d.via) d.via = d.via.filter((v) => plainText(v, 512));
   /** Does the project ignore this advisory for this package? If so, it is listed in `ignored`, once. */
   const isIgnored = (dep: Dependency, advisory: string, severity: Severity = "UNKNOWN"): boolean => {
     const rule = findIgnoreRule(opts.ignore ?? [], dep.ecosystem, dep.name, advisory);
@@ -214,6 +235,7 @@ export async function analyzeDependencies(listed: Dependency[], opts: ScanOption
     loadOrphanIndex({ ...loadOpts, file: opts.indexFile }, warnings),
   ]);
   const index = indexByName(indexFile);
+  if (opts.offline) warnings.push(...notInIndex(indexFile, deps));
   for (const [key, record] of opts.records ?? []) index.set(key, record);
 
   // 1. Live vulnerability data from OSV (skipped offline).
@@ -234,9 +256,10 @@ export async function analyzeDependencies(listed: Dependency[], opts: ScanOption
 
   // Advisories for Java packages name fixes that were never released under that name: ask Maven Central what exists.
   // Only Java names have the form group:artifact, so this map needs no ecosystem in its key.
-  const releases = new Map<string, string[]>();
+  const releases = new Map<string, { versions: string[]; coverage?: Map<string, string[]> }>();
   const javaNames = [...new Set(deps.filter((d, i) => d.ecosystem === "maven" && vulnIds[i]?.length).map((d) => d.name))];
   let unanswered = 0;
+  let unasked = 0;
   await mapLimit(javaNames, 12, async (name) => {
     try {
       const found = await mavenReleases(name);
@@ -244,12 +267,15 @@ export async function analyzeDependencies(listed: Dependency[], opts: ScanOption
       const named = new Set(deps.flatMap((d, i) => (d.name === name ? vulnIds[i]!.flatMap((id) => (vulnDetails.has(id) ? namedFixes(vulnDetails.get(id)!, d) : [])) : [])));
       const unlisted = [...named].filter((v) => !found.versions.some((r) => compareVersions(r, v, "maven") === 0));
       const present = await Promise.all(unlisted.map((v) => onMavenCentral(name, v)));
-      releases.set(name, [...found.versions, ...unlisted.filter((_, i) => present[i])].sort((a, b) => compareVersions(a, b, "maven")));
+      const versions = [...found.versions, ...unlisted.filter((_, i) => present[i])].sort((a, b) => compareVersions(a, b, "maven"));
+      releases.set(name, { versions, coverage: await mavenCoverage(name, versions).catch(() => (unasked++, undefined)) });
     } catch {
       unanswered++;
     }
   });
   if (unanswered) warnings.push(`Maven Central did not answer for ${unanswered} package(s): their fixed versions are the ones the advisories name, released or not`);
+
+  if (unasked) warnings.push(`OSV did not answer for ${unasked} Java package(s): the version named as the fix may have vulnerabilities of its own`);
 
   // 2. Per-dependency vulnerability descriptions.
   interface Pending {
@@ -267,7 +293,7 @@ export async function analyzeDependencies(listed: Dependency[], opts: ScanOption
       if (isPatchedBuild(v, dep)) continue;
       const hijacked = openHijack(v);
       if (hijacked !== undefined && hijacked !== "0" && compareVersions(hijacked, dep.version) !== 0 && !isMalwareRecord(v)) continue; // a later, clean release
-      vulns.push(describeForDependency(v, dep, releases.get(dep.name)));
+      vulns.push(describeForDependency(v, dep, releases.get(dep.name)?.versions));
     }
     // from git or a URL: the registry's advisories and status describe another artefact. Known malware stays.
     const counted = dep.external ? vulns.filter((v) => v.isMalware) : vulns;
@@ -326,7 +352,7 @@ export async function analyzeDependencies(listed: Dependency[], opts: ScanOption
     const fixable: AdvisorySummary[] = [];
     const fixes: string[] = [];
     const released = releases.get(p.dep.name);
-    const javaFix = released && mavenFix(p.vulns, released, p.dep.version);
+    const javaFix = released && mavenFix(p.vulns, released.versions, p.dep.version, released.coverage);
     for (const v of p.vulns) {
       if (v.fixedVersions.length > 0) {
         fixable.push(v.advisory);
@@ -374,6 +400,9 @@ function toFinding(
   const patched = found?.advisories.filter((id) => !isIgnored(id)) ?? [];
   const patch = patched.length ? found : undefined;
   const label = `${dep.name}@${dep.version}`;
+  // the other advisories, which an upgrade does fix: one without a fix must not hide them
+  const also = fixable.length ? { fixable, ...(fixedIn ? { fixedIn } : {}) } : {};
+  const alsoText = fixable.length ? ` ${fixable.length} more ${fixable.length === 1 ? "is" : "are"} fixed upstream${fixedIn ? ` in ${fixedIn}` : ""}: upgrade for ${fixable.length === 1 ? "that one" : "those"}.` : "";
 
   if (patch) {
     const advisories = unpatched.length ? unpatched : patched.map((id) => ({ id, url: id.startsWith("GHSA-") ? `https://github.com/advisories/${id}` : `https://osv.dev/vulnerability/${id}`, severity: "UNKNOWN" as Severity, title: id }));
@@ -381,10 +410,11 @@ function toFinding(
       kind: "patch-available",
       dependency: dep,
       status,
-      severity: maxSeverity(advisories),
+      severity: maxSeverity([...advisories, ...fixable]),
       advisories,
+      ...also,
       patch,
-      message: `${label}: drop-in patch ${patch.replacement.name}@${patch.replacement.version} by ${patch.provider?.name ?? "Foster"}${patch.status === "staged" ? " (staged, not yet released)" : ""} fixes ${patch.advisories.join(", ")}. Run \`foster-oss fix\`.`,
+      message: `${label}: drop-in patch ${patch.replacement.name}@${patch.replacement.version} by ${patch.provider?.name ?? "Foster"}${patch.status === "staged" ? " (staged, not yet released)" : ""} fixes ${patch.advisories.join(", ")}. Run \`foster-oss fix\`.${alsoText}`,
     };
   }
   if (unpatched.length > 0) {
@@ -393,11 +423,12 @@ function toFinding(
       kind: orphaned ? "orphaned-vulnerable" : "unpatched-vulnerable",
       dependency: dep,
       status,
-      severity: maxSeverity(unpatched),
+      severity: maxSeverity([...unpatched, ...fixable]),
       advisories: unpatched,
-      message: orphaned
+      ...also,
+      message: (orphaned
         ? `${label}: ${unpatched.length} advisory(ies) with no fix anywhere, and the package looks ${status}. A good candidate for Foster adoption.`
-        : `${label}: ${unpatched.length} advisory(ies) with no released fix yet (maintenance: ${status}).`,
+        : `${label}: ${unpatched.length} advisory(ies) with no released fix yet (maintenance: ${status}).`) + alsoText,
     };
   }
   if (fixable.length > 0) {

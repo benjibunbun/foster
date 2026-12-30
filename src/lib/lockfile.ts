@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import YAML from "yaml";
 import {
@@ -62,8 +62,10 @@ const CANDIDATES: LockfileInfo[] = [
 ];
 
 export function detectLockfiles(dir: string): LockfileInfo[] {
-  return CANDIDATES.filter((c) => existsSync(join(dir, c.file)));
+  return CANDIDATES.filter((c) => isFile(join(dir, c.file)));
 }
+
+export const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 
 /** Read a text file, dropping a UTF-8 byte order mark (common on Windows) so JSON.parse accepts it. */
 export function readText(path: string): string {
@@ -225,6 +227,8 @@ export function readDependencies(dir: string, lock: LockfileInfo, textOverride?:
       pairs = parseGradleLock(text);
       break;
   }
+  // a padded version (" 6.1.1") is installed without its spaces, so it is checked without them
+  pairs = pairs.map(([name, version]) => [String(name).trim(), String(version).trim()]);
   const ecosystem = lock.ecosystem;
   const norm = (name: string) => (ecosystem === "pypi" ? normalizePyName(name) : name);
   const declared = direct && direct.size > 0 ? new Set([...direct].map(norm)) : null;

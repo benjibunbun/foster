@@ -105,6 +105,13 @@ export function indexByName(file: OrphanIndexFile): Map<string, OrphanRecord> {
   return new Map(file.records.map((r) => [indexKey(r.ecosystem, r.name), r]));
 }
 
+/** Ecosystems the index has no package of: finding nothing there is no good news. */
+export function notInIndex(file: OrphanIndexFile, deps: Dependency[]): string[] {
+  if (!file.records.length) return []; // could not be loaded: said elsewhere
+  const covered = new Set(file.records.map((r) => r.ecosystem));
+  return [...new Set(deps.map((d) => d.ecosystem))].filter((e) => !covered.has(e)).map((e) => `the Orphan Index has no ${e} packages yet, so ${deps.filter((d) => d.ecosystem === e).length} package(s) were not compared with it`);
+}
+
 /** Find the patch that applies to this exact installed version. */
 export function findPatch(registry: PatchRegistry, dep: Dependency, includeStaged = false): PatchEntry | undefined {
   return registry.patches.find((p) => {

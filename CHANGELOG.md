@@ -4,12 +4,12 @@
 
 **`scan` and `check` cover Java (Maven)** (#5).
 - `scan` reads `gradle.lockfile` (also the `buildscript-` and `settings-` ones), and Maven packages in an SBOM, which
-  were skipped before. A `pom.xml` does not list the versions that get installed, so `scan` says that Java was not
-  checked and names the command that writes an SBOM.
+  were skipped before. A `pom.xml` does not list the versions that get installed, so `scan` names the build files it
+  could not check and the command that writes an SBOM (with `--since`, only the build files that changed).
 - `foster-oss check org.apache.logging.log4j:log4j-core@2.14.1 --ecosystem maven` (`group:artifact:version` works too).
 - "Fixed in" is a release that is on Maven Central and that none of the advisories covers (for a package that is not
-  there, such as `androidx.*`, it is the version the advisory names). Java advisories often
-  name one that only came out under another name: `log4j:log4j` "2.0", `bcprov-jdk15on` "1.78". Those are reported
+  there, such as `androidx.*`, it is the version the advisory names). Where there is a choice, it is one without
+  vulnerabilities of its own: `fastjson` 1.2.24 goes to 1.2.84, not to 1.2.48. Java advisories often name one that only came out under another name: `log4j:log4j` "2.0", `bcprov-jdk15on` "1.78". Those are reported
   as having no fix, with the package's successor.
 - Versions are ordered the way Maven orders them (`1.0.Final` is `1.0`, `32.0.0-android` comes before `32.0.0-jre`).
 - The Orphan Index gains Maven Central's critical packages with its next weekly refresh.
@@ -21,11 +21,21 @@ Action's default `fail-on: orphaned-vulnerable`.
 **One bad entry in a lockfile no longer switches off the check of every other package.** OSV refuses a whole request
 because of one name of 1,500 characters, and `scan` then reported nothing with exit code 0. Entries whose name or
 version no registry accepts are now left out, with a warning; they also no longer reach the pull request comment.
+The same entry made `guard` let `npm ci` through with "could not be checked for malware", next to known malware in the
+same lockfile. `guard` now checks the rest and asks about the entry.
+
+**An advisory without a fix no longer hides the ones an upgrade fixes.** `elliptic` 6.5.3 was listed with one LOW
+advisory, and the seven that 6.6.1 fixes, one of them CRITICAL, were not mentioned. The finding now names them and the
+version, and has the highest severity of all (`fixable` and `fixedIn` in the JSON output). The kind of finding, and with
+it `fail-on`, stays the same.
 
 **An SBOM that lists packages without versions says so.** GitHub's own export does that for most Java packages; `scan`
 skipped them without a word.
 
-**`check` says when a lookup failed**, instead of only "no known vulnerabilities".
+**`check` says when a lookup failed**, instead of only "no known vulnerabilities", and when the registry could not
+confirm that a version exists. For a package that is not found it still prints the advisories there are.
+
+**`scan --offline` and `fund` say when the Orphan Index has no packages of an ecosystem**, instead of finding nothing.
 
 **Packages whose project moved away from an archived repository are no longer called dead**: `image-size`,
 `prosemirror-transform`, `spin`, `dirs`. They still release, from another host than the one that was archived.

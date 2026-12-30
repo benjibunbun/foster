@@ -35,11 +35,12 @@ function counts(findings: Finding[]): Record<FindingKind, { total: number; direc
 }
 
 /** "transitive, via astro" / "transitive, via a, b, c +2 more" / "transitive"; empty for a direct dependency. */
-export function relationNote(d: Dependency): string {
+export function relationNote(d: Dependency, markdown = false): string {
   if (d.direct) return "";
   if (!d.via?.length) return "transitive";
   const more = d.via.length >= MAX_VIA ? " and many more" : d.via.length > 3 ? ` +${d.via.length - 3} more` : "";
-  return `transitive, via ${d.via.slice(0, 3).join(", ")}${more}`;
+  // in a pull request comment a bare "@babel/core" would mention a team
+  return `transitive, via ${d.via.slice(0, 3).map((v) => (markdown ? `\`${v}\`` : v)).join(", ")}${more}`;
 }
 
 /** The direct dependencies that bring in most of these transitive findings: "request (40), astro (12)". */
@@ -80,19 +81,24 @@ export function ignoredLines(result: ScanResult, markdown = false): string[] {
   ];
 }
 
+/** Nothing to check is not a clean project. */
+const nothingChecked = (result: ScanResult) => result.dependencyCount === 0 && !result.since && (!result.lockfiles.length || result.warnings.some((w) => /^no supported packages|were not checked$/.test(w)));
+/** Folder names come from the repository, and Linux allows any character in them. */
+const printable = (s: string) => s.replace(/\p{Cc}/gu, "?");
+
 const quietClaim = (result: ScanResult) => (result.ignored ? "no known vulnerability besides the ignored ones" : "no known vulnerability today");
 
 export function formatText(result: ScanResult, color = false, showAll = false): string {
   const c = (code: number, s: string) => (color ? `\x1b[${code}m${s}\x1b[0m` : s);
   const lines: string[] = [];
   lines.push(c(1, `Foster scan: ${result.dir}`));
-  lines.push(`Lockfiles: ${result.lockfiles.join(", ") || "none"} · ${result.dependencyCount} packages checked`);
+  lines.push(`Lockfiles: ${printable(result.lockfiles.join(", ")) || "none"} · ${result.dependencyCount} packages checked`);
   if (result.since) lines.push(c(90, `Only dependencies added or changed since ${result.since} (${result.unchangedCount ?? 0} unchanged packages skipped)`));
   for (const w of result.warnings) lines.push(c(33, `warning: ${w}`));
   lines.push("");
   if (result.findings.length === 0) {
     // an empty folder is not a clean project: say that nothing was checked
-    lines.push(result.dependencyCount === 0 && !result.since && !result.lockfiles.length ? c(33, "Nothing was checked: no supported lockfile here.") : c(32, "No orphaned or unpatched dependencies found."));
+    lines.push(nothingChecked(result) ? c(33, `Nothing was checked: ${result.lockfiles.length ? "no package here that Foster can look up" : "no supported lockfile here"}.`) : c(32, "No orphaned or unpatched dependencies found."));
     if (result.ignored) lines.push("", ...ignoredLines(result));
     return lines.join("\n");
   }
@@ -163,7 +169,7 @@ export function formatMarkdown(result: ScanResult): string {
   const out: string[] = ["## 🏠 Foster dependency check", ""];
   if (result.since) out.push(`Dependencies **added or changed** since \`${shortRef(result.since)}\` (${result.unchangedCount ?? 0} unchanged packages skipped).`, "");
   if (result.findings.length === 0) {
-    out.push(result.dependencyCount === 0 && !result.since && !result.lockfiles.length ? "Nothing was checked: no supported lockfile found." : result.since && result.dependencyCount === 0 ? "No dependency changes. ✅" : `No orphaned or unpatched dependencies among ${result.dependencyCount} ${result.since ? "new or changed " : ""}packages. ✅`);
+    out.push(nothingChecked(result) ? `Nothing was checked: ${result.lockfiles.length ? "no package here that Foster can look up" : "no supported lockfile found"}.` : result.since && result.dependencyCount === 0 ? "No dependency changes. ✅" : `No orphaned or unpatched dependencies among ${result.dependencyCount} ${result.since ? "new or changed " : ""}packages. ✅`);
   } else {
     for (const kind of Object.keys(KIND_TITLE) as FindingKind[]) {
       const group = result.findings.filter((f) => f.kind === kind);
@@ -177,6 +183,7 @@ export function formatMarkdown(result: ScanResult): string {
       for (const f of group) {
         const adv = f.advisories.slice(0, 3).map((a) => `[${a.id}](${a.url})`).join(", ") || "-";
         const stuck = stuckBehind(f, result.findings);
+        const others = f.fixable && f.fixedIn ? `; ${f.fixable.length} more: upgrade to ${f.fixedIn}` : "";
         const action = f.kind === "malicious"
           ? `**remove now**${f.fixedIn ? ` (or move to ${f.fixedIn})` : ""}, then rotate credentials`
           : stuck
@@ -190,7 +197,7 @@ export function formatMarkdown(result: ScanResult): string {
                 : f.kind === "orphaned-vulnerable"
                   ? "[nominate for adoption](https://github.com/foster-oss/foster/issues/new?template=adopt.yml)"
                   : "watch";
-        out.push(`| \`${f.dependency.name}@${f.dependency.version}\`${f.dependency.direct ? "" : ` <sub>${relationNote(f.dependency)}</sub>`} | ${f.severity} | ${f.status} | ${adv} | ${action} |`);
+        out.push(`| \`${f.dependency.name}@${f.dependency.version}\`${f.dependency.direct ? "" : ` <sub>${relationNote(f.dependency, true)}</sub>`} | ${f.severity} | ${f.status} | ${adv} | ${action}${others} |`);
       }
       out.push("");
       if (collapse) out.push("</details>", "");
@@ -199,7 +206,7 @@ export function formatMarkdown(result: ScanResult): string {
   }
   if (result.ignored) out.push("", ...ignoredLines(result, true));
   for (const w of result.warnings) out.push("", `> ⚠️ ${w}`);
-  out.push("", `<sub>Checked ${result.dependencyCount} packages from ${result.lockfiles.join(", ") || "no lockfile"} with [Foster](https://github.com/foster-oss/foster).</sub>`);
+  out.push("", `<sub>Checked ${result.dependencyCount} packages from ${printable(result.lockfiles.map((f) => `\`${f.replace(/`/g, "'")}\``).join(", ")) || "no lockfile"} with [Foster](https://github.com/foster-oss/foster).</sub>`);
   return out.join("\n");
 }
 
@@ -274,7 +281,7 @@ export function formatSarif(result: ScanResult, version: string, baseDir: string
       }
       lockText.set(source, lines);
     }
-    const needles = [`node_modules/${name}"`, `"${name}"`, `/${name}@`, `${name}@`, ` ${name} `, `${name}:`, name];
+    const needles = [...(name.includes(":") ? [`/${name.replace(":", "/")}@`] : []), `node_modules/${name}"`, `"${name}"`, `/${name}@`, `${name}@`, ` ${name} `, `${name}:`, name];
     for (const n of needles) {
       const i = lines.findIndex((l) => l.includes(n));
       if (i >= 0) return i + 1;
@@ -325,6 +332,7 @@ export function formatSarif(result: ScanResult, version: string, baseDir: string
               ...(f.dependency.via ? { via: f.dependency.via } : {}),
               maintenance: f.status,
               advisories: f.advisories.map((a) => a.id),
+              ...(f.fixable ? { fixable: f.fixable.map((a) => a.id), ...(f.fixedIn ? { fixedIn: f.fixedIn } : {}) } : {}),
             },
           };
         }),

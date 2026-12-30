@@ -58,6 +58,15 @@ export interface VulnForDependency {
   isMalware: boolean;
 }
 
+/** Control characters, spaces, backticks, pipes and brackets are in no registry's names or versions. */
+export const plainText = (s: string, maxBytes: number): boolean => Buffer.byteLength(s) <= maxBytes && /^[^\s`|<>[\]\p{Cc}\p{Cf}\p{Cs}]+$/u.test(s);
+
+/**
+ * Can OSV be asked about this package? A lockfile in a pull request can hold anything, and one entry that OSV refuses
+ * (a name over 1,500 bytes) makes it refuse the whole request, and with it the check of every other package.
+ */
+export const askable = (d: Dependency): boolean => plainText(d.name, 512) && plainText(d.version, 256);
+
 /** Answers already fetched in this process, per "ecosystem:name@version". */
 const batchCache = new Map<string, string[]>();
 const batchKey = (d: Dependency) => `${d.ecosystem}:${d.name}@${d.version}`;
@@ -69,9 +78,10 @@ const MAX_PAGES = 25;
  * Query OSV for every dependency in batches of up to 1000. Returns vuln ids per dependency index.
  * Answers are remembered for the life of the process, so guard can ask about every package of a
  * command in one request up front and the per-package checks after it need none.
+ * Entries that are not `askable` get an empty answer: callers have to say that they were not checked.
  */
 export async function queryBatch(deps: readonly Dependency[]): Promise<string[][]> {
-  const missing = [...new Map(deps.filter((d) => !batchCache.has(batchKey(d))).map((d) => [batchKey(d), d])).values()];
+  const missing = [...new Map(deps.filter((d) => askable(d) && !batchCache.has(batchKey(d))).map((d) => [batchKey(d), d])).values()];
   // a monorepo lockfile is several batches: sent together, or guard runs out of time
   const chunks = Array.from({ length: Math.ceil(missing.length / 1000) }, (_, n) => missing.slice(n * 1000, (n + 1) * 1000));
   await mapLimit(chunks, 4, async (chunk) => {
@@ -190,17 +200,34 @@ function coversMaven(v: OsvVuln, dep: Dependency, version: string): boolean {
   });
 }
 
+/** The advisories that cover each of these Maven releases, also those that say nothing about the installed version. */
+export async function mavenCoverage(name: string, releases: string[]): Promise<Map<string, string[]>> {
+  const all = (await packageVulns("maven", name)).filter((v) => !v.withdrawn);
+  const dep: Dependency = { ecosystem: "maven", name, version: "0", direct: true, source: "osv" };
+  return new Map(releases.map((r) => [r, all.filter((v) => coversMaven(v, dep, r)).map(displayId)]));
+}
+
 /**
  * The one release to move to: none of the fixable advisories covers it (the highest of their separate fixes may be
- * vulnerable on its own line). A line no advisory mentions comes last: Spring Boot 3.0.0 is not listed because that
- * line is out of support, not because it is fixed.
+ * vulnerable on its own line). Where there is a choice: a final release for the platform in use, not on a line the
+ * advisories skip (Spring Boot 3.0.0 is not listed because that line is out of support, not because it is fixed), and
+ * without vulnerabilities of its own (`coverage`), except those that no release fixes.
  */
-export function mavenFix(vulns: VulnForDependency[], releases: string[], installed: string): string | undefined {
+export function mavenFix(vulns: VulnForDependency[], releases: string[], installed: string, coverage?: Map<string, string[]>): string | undefined {
   const fixable = vulns.filter((v) => v.fixedVersions.length).map((v) => ({ fixed: new Set(v.fixedVersions), between: new Set(v.betweenLines) }));
   if (!fixable.length) return undefined;
-  const clean = releases.filter((r) => compareVersions(r, installed, "maven") > 0 && fixable.every((v) => v.fixed.has(r)));
-  const settled = clean.filter((r) => !fixable.some((v) => v.between.has(r)));
-  return pickMavenRelease(settled.length ? settled : clean, installed);
+  const open = new Set(vulns.filter((v) => !v.fixedVersions.length).map((v) => v.advisory.id));
+  const platform = mavenPlatform(installed.replace(/-preview$/i, ""));
+  let left = releases.filter((r) => compareVersions(r, installed, "maven") > 0 && fixable.every((v) => v.fixed.has(r)));
+  const prefer = (want: (r: string) => boolean) => {
+    const some = left.filter(want);
+    if (some.length) left = some;
+  };
+  if (!isMavenPrerelease(installed) || platform) prefer((r) => !isMavenPrerelease(r));
+  prefer((r) => mavenPlatform(r) === platform);
+  prefer((r) => !fixable.some((v) => v.between.has(r)));
+  prefer((r) => !coverage?.get(r)?.some((id) => !open.has(id)));
+  return pickMavenRelease(left, installed);
 }
 
 /** The patched release for another platform: OSV sorts mssql-jdbc's "12.8.2.jre8" below the fix, "12.8.2.jre11". */
@@ -315,16 +342,7 @@ export interface MalwareReport {
  * and GitHub's malware advisories). With a version, only reports that cover that version.
  */
 export async function malwareReports(ecosystem: Ecosystem, name: string, version?: string): Promise<MalwareReport[]> {
-  const body = { package: { name, ecosystem: OSV_ECOSYSTEM[ecosystem] }, ...(version ? { version } : {}) };
-  const vulns: OsvVuln[] = [];
-  let token: string | undefined;
-  let page = 0;
-  do {
-    if (page++ >= MAX_PAGES) throw new Error("OSV did not finish answering (too many result pages)");
-    const res = await fetchJson<{ vulns?: OsvVuln[]; next_page_token?: string }>(`${OSV}/query`, { method: "POST", body: token ? { ...body, page_token: token } : body, timeoutMs: 15_000, retries: 1 });
-    vulns.push(...(res.vulns ?? []));
-    token = res.next_page_token;
-  } while (token);
+  const vulns = await packageVulns(ecosystem, name, version);
   const dep: Dependency = { ecosystem, name, version: version ?? "0", direct: true, source: "guard" };
   const reports = vulns
     .filter((v) => !v.withdrawn && isMalwareRecord(v, version))
@@ -336,6 +354,21 @@ export async function malwareReports(ecosystem: Ecosystem, name: string, version
       return { id, url: `https://osv.dev/vulnerability/${v.id}`, title: titleOf(v, id), wholePackage, versions: (v.affected ?? []).filter((a) => sameName(a.package?.name, dep)).flatMap((a) => a.versions ?? []) };
     });
   return [...new Map(reports.map((r) => [r.id, r])).values()]; // PyPI's copy of a GitHub advisory has the same id here
+}
+
+/** Every advisory OSV has for a package, or for one version of it. */
+async function packageVulns(ecosystem: Ecosystem, name: string, version?: string): Promise<OsvVuln[]> {
+  const body = { package: { name, ecosystem: OSV_ECOSYSTEM[ecosystem] }, ...(version ? { version } : {}) };
+  const vulns: OsvVuln[] = [];
+  let token: string | undefined;
+  let page = 0;
+  do {
+    if (page++ >= MAX_PAGES) throw new Error("OSV did not finish answering (too many result pages)");
+    const res = await fetchJson<{ vulns?: OsvVuln[]; next_page_token?: string }>(`${OSV}/query`, { method: "POST", body: token ? { ...body, page_token: token } : body, timeoutMs: 15_000, retries: 1 });
+    vulns.push(...(res.vulns ?? []));
+    token = res.next_page_token;
+  } while (token);
+  return vulns;
 }
 
 export { compareVersions } from "./versions.js";

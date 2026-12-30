@@ -37,6 +37,8 @@ export async function checkPackage(ecosystem: Ecosystem, name: string, version?:
   let notFound = false;
   try {
     record = toOrphanRecord(await getPackage(ecosystem, name), ecosystem);
+    // ecosyste.ms ignores case, Maven Central does not
+    if (ecosystem === "maven" && record.name !== name) notFound = true;
   } catch (err) {
     if (err instanceof HttpError && err.status === 404) notFound = true;
     else throw err;
@@ -53,9 +55,10 @@ export async function checkPackage(ecosystem: Ecosystem, name: string, version?:
   return { ecosystem, name, version, record, findings, patch, notFound, alternatives: alternativesFor(ecosystem, name), ...(warnings.length ? { warnings } : {}) };
 }
 
-/** Why a Java package may be "not found" although it exists. */
-export function notFoundHint(ecosystem: Ecosystem, name: string): string {
+/** Why a Java package may be "not found" although it exists. `similar` is the name that differs only in case. */
+export function notFoundHint(ecosystem: Ecosystem, name: string, similar?: string): string {
   if (ecosystem !== "maven") return "";
+  if (similar) return ` Did you mean ${similar}? Upper and lower case matter in Java package names.`;
   return /^[^:]+:[^:]+$/.test(name) ? " Foster looks at Maven Central only, not at Google's or a company's own repository." : " Java packages are named group:artifact, e.g. org.apache.logging.log4j:log4j-core.";
 }
 
@@ -74,6 +77,9 @@ export async function malwareNotice(ecosystem: Ecosystem, name: string, version:
     return `MALWARE: ${name}${version ? `@${version}` : ""} (${ecosystem}) is known malware: ${list}. Do not install it; if it is installed, remove it and rotate the credentials and tokens this machine holds.`;
   return `MALWARE: some releases of ${name} (${ecosystem}) were malicious: ${list}. Check the exact version before you install or keep it.`;
 }
+
+/** For a version nobody could confirm: the registry did not answer. */
+export const unconfirmed = (ecosystem: Ecosystem, version: string) => `could not ask the ${ecosystem} registry whether version ${version} exists`;
 
 const PATIENT = { timeoutMs: 10_000, retries: 1 };
 const e = encodeURIComponent;

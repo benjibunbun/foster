@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CheckResult } from "../src/lib/check.js";
 import { guardCommand, installsSomething, parseCommand, parseInstallCommand } from "../src/lib/guard.js";
 import { resolveNpmVersion, type FetchJson } from "../src/lib/npmrisk.js";
@@ -121,6 +121,23 @@ describe("lockfile installs (npm ci and friends)", () => {
     });
     expect(down.decision).toBe("allow");
     expect(down.verdicts[0]?.reason).toMatch(/could not be checked/);
+  });
+
+  it("asks about an entry no registry accepts, and never sends it: OSV would refuse the whole request", async () => {
+    const dir = lockDir({ lodash: "4.17.21", ["中".repeat(512)]: "1.0.0", chalk: " 5.6.1 " });
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: { body: string }) => {
+      if (!String(url).includes("querybatch")) return new Response(JSON.stringify({ id: "MAL-1", summary: "Malicious code in chalk (npm)" }));
+      const { queries } = JSON.parse(init.body) as { queries: { package: { name: string }; version: string }[] };
+      sent.push(...queries.map((q) => `${q.package.name}@${q.version}`));
+      return new Response(JSON.stringify({ results: queries.map((q) => (q.package.name === "chalk" ? { vulns: [{ id: "MAL-1" }] } : {})) }));
+    });
+    const { lockfileMalware } = await import("../src/lib/osv.js");
+    const found = await guardCommand("npm ci", healthy, async () => true, { ...quiet, cwd: dir, lockfileMalware });
+    vi.unstubAllGlobals();
+    expect(sent.sort()).toEqual(["chalk@5.6.1", "lodash@4.17.21"]);
+    expect([found.decision, found.message]).toEqual(["deny", expect.stringMatching(/1 entry with a name or version that no registry accepts.*known malware: chalk@5\.6\.1/)]);
+    expect((await guardCommand("npm ci", healthy, async () => true, { ...quiet, cwd: dir })).decision).toBe("ask");
   });
 });
 

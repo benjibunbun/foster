@@ -117,8 +117,10 @@ export interface Finding {
   severity: Severity;
   advisories: AdvisorySummary[];
   patch?: PatchEntry;
-  /** For upgrade-available: the lowest version that fixes all listed advisories, if known. */
+  /** The lowest version that fixes the listed advisories (upgrade-available) or those in `fixable`, if known. */
   fixedIn?: string;
+  /** Next to advisories without a fix or with a patch: the ones that an upgrade fixes. */
+  fixable?: AdvisorySummary[];
   /** Maintained replacements worth moving to (npm only, from e18e module-replacements). */
   alternatives?: AlternativeSet;
   /** Where to fund the maintainers of an unmaintained or at-risk package. */

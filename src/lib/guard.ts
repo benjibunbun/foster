@@ -7,7 +7,7 @@ import { checkPackage, newestIfRemoved, versionExists, type CheckResult } from "
 import { mapLimit } from "./http.js";
 import { detectLockfiles, directCargoNames, directComposerNames, directPythonNames, readDependencies, type LockfileInfo } from "./lockfile.js";
 import { npmInstallRisk, resolveNpmVersion, type InstallRisk } from "./npmrisk.js";
-import { lockfileMalware, malwareReports, queryBatch, type LockedMalware, type MalwareReport } from "./osv.js";
+import { askable, lockfileMalware, malwareReports, queryBatch, type LockedMalware, type MalwareReport } from "./osv.js";
 import { describeAlternatives } from "./replacements.js";
 import type { Dependency, Ecosystem } from "./types.js";
 import { loadAllowList, privateScopeRegistry, type AllowList } from "./allow.js";
@@ -1709,10 +1709,15 @@ async function checkLockfileInstall(
   const [hits, { squats, unchecked }] = await Promise.all([
     probe.lockfileMalware(deps).catch((err: Error) => ((failed = err.message), [] as LockedMalware[])),
     // a git or URL dependency is not a registry name, so it cannot be "missing" or a look-alike there
-    lockfileSquats(deps.filter((d) => !d.external && !allow?.allows(d.ecosystem, d.name)), check, exists, probe),
+    lockfileSquats(deps.filter((d) => !d.external && askable(d) && !allow?.allows(d.ecosystem, d.name)), check, exists, probe),
   ]);
   const reasons: string[] = [];
   let decision: Decision = "allow";
+  const odd = deps.filter((d) => !askable(d)).length;
+  if (odd) {
+    decision = "ask";
+    reasons.push(`${where} has ${odd} ${odd === 1 ? "entry" : "entries"} with a name or version that no registry accepts, so Foster cannot check ${odd === 1 ? "it" : "them"}. No package manager writes such an entry: look at the lockfile before you install from it.`);
+  }
   // npm's empty "0.0.1-security" placeholders replace a removed malicious package. Nothing in them runs, so
   // one a project merely carries along (fs) is a note; one whose name imitates a popular package (crossenv
   // for cross-env) is the typo that delivered the malware, and is blocked like the name typed directly.
@@ -1752,7 +1757,7 @@ async function checkLockfileInstall(
     ? `${where} lists npm's empty placeholder for a removed malicious package: ${[...new Set(placeholders.map((h) => h.dependency.name))].join(", ")}. It installs nothing, but whatever depends on it once named the malware: remove that dependency.`
     : undefined;
   // said with every other finding too: it must not disappear because something else is also wrong
-  if (decision !== "allow") return { verdict: { requested, decision, reason: [...reasons, placeholderNote].filter(Boolean).join(" "), ...(realHits.length || squatted.length ? { malware: true } : {}) }, count: deps.length, ...(projectNote ? { projectNote } : {}) };
+  if (decision !== "allow") return { verdict: { requested, decision, reason: [...reasons, failed ? `${where}: could not be checked for malware (${failed}).` : undefined, placeholderNote].filter(Boolean).join(" "), ...(realHits.length || squatted.length ? { malware: true } : {}) }, count: deps.length, ...(projectNote ? { projectNote } : {}) };
   const reason = failed ? `${where}: could not be checked for malware (${failed})` : `${where}: ${deps.length} locked packages, no known malware or look-alike names`;
   const lookups = unchecked ? `${where}: ${unchecked} more look-alike name(s) were not looked up (limit ${MAX_LOCK_SUSPECTS} per lockfile). Run \`foster-oss scan\` for the full picture.` : undefined;
   const note = [failed ? reason : undefined, placeholderNote, lookups].filter(Boolean).join(" ") || undefined;

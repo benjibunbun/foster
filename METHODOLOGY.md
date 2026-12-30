@@ -56,7 +56,7 @@ an OSV `fixed` event means "upgrade"; a `last_affected` bound below the newest r
 "upgrade"; anything else is "no fix". For Java packages, Maven Central's list of releases decides: the fix is the
 lowest final release above yours that none of the fixable advisories covers, for your platform (`-jre`, `.jre11`)
 when there is one. A major version that the advisory skips (Spring Boot 3.0, out of support, between the 2.7 and 3.3 it
-lists) is only named when nothing else is left. For a package that is not on Maven Central it is the version the advisory names.
+lists) is only named when nothing else is left, and so is a release with vulnerabilities of its own. For a package that is not on Maven Central it is the version the advisory names.
 
 ## Priority score
 

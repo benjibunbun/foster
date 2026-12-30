@@ -1,3 +1,5 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parsePurl, readSbom } from "../src/lib/sbom.js";
@@ -29,6 +31,19 @@ describe("SBOM", () => {
     ]);
     expect(sbom.skipped).toEqual({ nuget: 1 });
     expect(sbom.unversioned).toEqual({ maven: 1, npm: 1 });
+  });
+
+  it("treats the modules of a Maven build as the project itself: what they depend on is direct", () => {
+    const purl = (name: string, type = "jar") => `pkg:maven/com.${name}?type=${type}`;
+    const [root, web, core, log] = [purl("acme/shop@1.0", "pom"), purl("acme/shop-web@1.0"), purl("other/core@1.0"), purl("log/log@2.14.1")];
+    const file = join(mkdtempSync(join(tmpdir(), "foster-sbom-")), "bom.json");
+    writeFileSync(file, JSON.stringify({
+      bomFormat: "CycloneDX",
+      metadata: { component: { "bom-ref": root, purl: root } },
+      components: [web, core, log].map((p) => ({ "bom-ref": p, purl: p })),
+      dependencies: [{ ref: root, dependsOn: [web] }, { ref: web, dependsOn: [core] }, { ref: core, dependsOn: [log] }],
+    }));
+    expect(readSbom(file).dependencies.map((d) => [d.name, d.direct, d.via])).toEqual([["com.acme:shop-web", true, undefined], ["com.other:core", true, undefined], ["com.log:log", false, ["com.other:core"]]]);
   });
 
   it("reads SPDX purl external references", () => {

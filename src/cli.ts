@@ -2,7 +2,7 @@
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve as resolvePath } from "node:path";
 import { parseArgs } from "node:util";
-import { checkPackage, malwareNotice, notFoundHint, parseSpec, versionExists } from "./lib/check.js";
+import { checkPackage, malwareNotice, notFoundHint, parseSpec, unconfirmed, versionExists } from "./lib/check.js";
 import { applyFixes, installCommand } from "./lib/fix.js";
 import { fosterVersion } from "./lib/http.js";
 import { formatFix, formatMarkdown, formatRecord, formatSarif, formatText, ignoredLines } from "./lib/report.js";
@@ -193,6 +193,7 @@ async function main(argv: string[]): Promise<number> {
       const result = await checkPackage(ecosystem, name, version, { includeStaged: values["include-staged"] });
       const [malware, exists] = result.notFound ? [null, null] : await Promise.all([malwareNotice(ecosystem, name, version, result.findings), version ? versionExists(ecosystem, name, version) : Promise.resolve(null)]);
       const versionMissing = exists === false;
+      if (version && exists === null && !result.notFound) (result.warnings ??= []).push(unconfirmed(ecosystem, version));
       // exit 1 when the package is malware, does not exist, or the version does not exist: `check x && add x` stops
       const code = result.notFound || versionMissing || malware || result.findings.some((f) => f.kind === "malicious") ? 1 : 0;
       if (values.json) {
@@ -200,7 +201,10 @@ async function main(argv: string[]): Promise<number> {
         return code;
       }
       if (result.notFound) {
-        console.log(`${name} was not found on ${ecosystem}.${impersonatesFoster(ecosystem, name) ? ` Did you mean ${FOSTER_PACKAGE} (Foster itself, on npm)?` : ""}${notFoundHint(ecosystem, name)}`);
+        console.log(`${name} was not found on ${ecosystem}.${impersonatesFoster(ecosystem, name) ? ` Did you mean ${FOSTER_PACKAGE} (Foster itself, on npm)?` : ""}${notFoundHint(ecosystem, name, result.record?.name)}`);
+        // a Jenkins plugin, or a package taken down: OSV may still know it
+        for (const f of result.findings) console.log(`\n${f.message}`);
+        for (const w of result.warnings ?? []) console.log(`\nwarning: ${w}`);
         return 1;
       }
       if (versionMissing) console.log(`VERSION NOT FOUND: ${name}@${version} does not exist on ${ecosystem}. Check the version before adding it.\n`);
@@ -339,12 +343,14 @@ main(process.argv.slice(2)).then(
     if (code >= 0) process.exitCode = code;
   },
   (err: unknown) => {
+    // Node quotes the broken file in its message, escape sequences and all
+    const print = (s: string) => console.error(`foster-oss: ${s.replace(/(?![\n\t])\p{Cc}/gu, "?")}`);
     const code = (err as { code?: string }).code;
     if (err instanceof UsageError || code?.startsWith("ERR_PARSE_ARGS") || code === "FOSTER_NO_DIR" || code === "FOSTER_BAD_FILE" || code === "ENOENT") {
-      console.error(`foster-oss: ${(err as Error).message}`);
+      print((err as Error).message);
       process.exitCode = 2;
     } else {
-      console.error(`foster-oss: ${(err as Error).stack ?? err}`);
+      print((err as Error).stack ?? String(err));
       process.exitCode = 3;
     }
   },

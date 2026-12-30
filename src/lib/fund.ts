@@ -1,4 +1,4 @@
-import { indexByName, indexKey, loadOrphanIndex, type LoadOptions } from "./data.js";
+import { indexByName, indexKey, loadOrphanIndex, notInIndex, type LoadOptions } from "./data.js";
 import { detectLockfiles, readDependencies } from "./lockfile.js";
 import { alternativesFor, describeAlternatives, type AlternativeSet } from "./replacements.js";
 import { findProjectDirs, projectDir } from "./scan.js";
@@ -90,6 +90,7 @@ export async function fundProject(dirInput: string, opts: LoadOptions & { recurs
   for (const pd of dirs) for (const lock of detectLockfiles(pd)) deps.push(...readDependencies(pd, lock));
   if (deps.length === 0) warnings.push("no supported lockfile found");
   const index = await loadOrphanIndex({ offline: opts.offline, file: opts.indexFile }, warnings);
+  warnings.push(...notInIndex(index, deps));
   const records = indexByName(index) as Map<string, RecordWithFunding>;
   const { fundable, unfundable } = fundingCandidates(deps, records);
   return { dir, dependencyCount: deps.length, fundable, unfundable, warnings };

@@ -35,8 +35,8 @@ export function parsePurl(purl: string): { type: string; name: string; version?:
   if (!m?.[1] || !m[2]) return null;
   try {
     const type = m[1].toLowerCase();
-    const name = m[2].split("/").map(decodeURIComponent).join(type === "maven" ? ":" : "/");
-    const version = m[3] ? decodeURIComponent(m[3]) : undefined;
+    const name = m[2].split("/").map(decodeURIComponent).join(type === "maven" ? ":" : "/").trim();
+    const version = (m[3] && decodeURIComponent(m[3]).trim()) || undefined;
     return { type, name, version };
   } catch {
     return null; // malformed percent-encoding
@@ -62,8 +62,10 @@ export function readSbom(path: string): SbomRead {
       }
     };
     walk(doc.components);
-    const root = (doc.metadata as { component?: Component } | undefined)?.component?.["bom-ref"];
+    const described = (doc.metadata as { component?: Component } | undefined)?.component;
+    const root = described?.["bom-ref"];
     if (root) top.add(root);
+    if (root && described.purl) purlOf.set(root, described.purl);
     for (const d of (doc.dependencies as { ref?: string; dependsOn?: string[] }[] | undefined) ?? []) {
       for (const to of d.dependsOn ?? []) if (d.ref) dependsOn.push([d.ref, to]);
     }
@@ -128,9 +130,21 @@ function markDirect(deps: Dependency[], purlOf: Map<string, string>, dependsOn: 
     if (!p?.version || !ecosystem) return undefined;
     return nodeKey(ecosystem === "pypi" ? normalizePyName(p.name) : p.name, p.version);
   };
+  // A multi-module Java build: the root depends on its own modules (same group and version), and only they on libraries.
+  const module = (id: string) => /^pkg:maven\/([^/]+)\/[^@]+@([^?#]+)/.exec(purlOf.get(id) ?? "");
+  const modules = new Set<string>();
+  for (const id of top) {
+    // this also visits the ones added on the way
+    const own = module(id);
+    if (!own || !(modules.has(id) || /[?&](type=pom|project_path=)/.test(purlOf.get(id)!))) continue;
+    for (const [from, to] of dependsOn) {
+      const m = from === id ? module(to) : null;
+      if (m && m[2] === own[2] && `${m[1]}.`.startsWith(`${own[1]}.`)) modules.add(to), top.add(to);
+    }
+  }
   const graph: DepGraph = { edges: new Map(), roots: new Set() };
   for (const [from, to] of dependsOn) {
-    const toKey = keyOfId(to);
+    const toKey = top.has(to) ? undefined : keyOfId(to);
     if (!toKey) continue;
     if (top.has(from)) graph.roots!.add(toKey);
     else {
@@ -143,6 +157,7 @@ function markDirect(deps: Dependency[], purlOf: Map<string, string>, dependsOn: 
   }
   if (graph.roots!.size === 0) return;
   const via = introducedBy(graph, graph.roots!);
+  for (const id of modules) if (keyOfId(id)) graph.roots!.add(keyOfId(id)!);
   for (const d of deps) {
     const key = nodeKey(d.name, d.version);
     d.direct = graph.roots!.has(key);

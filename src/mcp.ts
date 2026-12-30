@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { checkPackage, malwareNotice, notFoundHint, versionExists } from "./lib/check.js";
+import { checkPackage, malwareNotice, notFoundHint, unconfirmed, versionExists } from "./lib/check.js";
 import { loadRegistry } from "./lib/data.js";
 import { fosterVersion } from "./lib/http.js";
 import { formatMarkdown, formatRecord } from "./lib/report.js";
@@ -35,10 +35,16 @@ export function createMcpServer(): McpServer {
     },
     async ({ name, version, ecosystem }) => {
       const r = await checkPackage(ecosystem, name, version);
-      if (r.notFound) return text(`${name} was not found on ${ecosystem}. Check the spelling: it may be a hallucinated or typosquatted name.${notFoundHint(ecosystem, name)}`);
+      if (r.notFound) {
+        // advisories for a name nobody can find: it exists elsewhere (a Jenkins plugin), or was taken down
+        const known = r.findings.map((f) => f.message);
+        return text([`${name} was not found on ${ecosystem}.${known.length ? "" : " Check the spelling: it may be a hallucinated or typosquatted name."}${notFoundHint(ecosystem, name, r.record?.name)}`, ...known, ...(r.warnings ?? []).map((w) => `Warning: ${w}`)].join("\n\n"));
+      }
       const parts: string[] = [];
       const malware = await malwareNotice(ecosystem, name, version, r.findings);
-      if (version && (await versionExists(ecosystem, name, version)) === false) parts.push(`VERSION NOT FOUND: ${name}@${version} does not exist on ${ecosystem}. Check the version before adding it.`);
+      const exists = version ? await versionExists(ecosystem, name, version) : true;
+      if (version && exists === null) (r.warnings ??= []).push(unconfirmed(ecosystem, version));
+      if (exists === false) parts.push(`VERSION NOT FOUND: ${name}@${version} does not exist on ${ecosystem}. Check the version before adding it.`);
       if (malware) parts.push(malware);
       if (impersonatesFoster(ecosystem, name)) parts.push(`NOT FOSTER: ${fosterImpostorMessage(ecosystem, name)}`);
       if (r.record) parts.push(formatRecord(r.record));

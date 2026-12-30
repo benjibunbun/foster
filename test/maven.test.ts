@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,8 +8,8 @@ import { unpatchedAdvisories } from "../src/lib/classify.js";
 import { getPackage, mavenReleases, type RawPackage } from "../src/lib/ecosystems.js";
 import { detectLockfiles, readDependencies } from "../src/lib/lockfile.js";
 import { describeForDependency, isPatchedBuild, mavenFix, type OsvVuln } from "../src/lib/osv.js";
-import { formatText } from "../src/lib/report.js";
-import { analyzeDependencies, scanProject } from "../src/lib/scan.js";
+import { formatMarkdown, formatText } from "../src/lib/report.js";
+import { analyzeDependencies, scanProject, summarize } from "../src/lib/scan.js";
 import type { Dependency } from "../src/lib/types.js";
 import { compareVersions, newestMavenRelease, pickMavenRelease, rangeIncludes } from "../src/lib/versions.js";
 
@@ -66,7 +67,34 @@ describe("Gradle lockfiles", () => {
     writeFileSync(join(mixed, "requirements.txt"), "flask==2.0.1\n");
     mkdirSync(join(mixed, "backend"));
     writeFileSync(join(mixed, "backend", "pom.xml"), "<project/>");
-    expect((await scanProject(mixed, { ...offline, recursive: true })).warnings.join(" ")).toMatch(/backend\/pom\.xml .* in backend\/, then .*--sbom backend\/target\/bom\.json/);
+    const said = async (dir: string) => (await scanProject(dir, { ...offline, recursive: true })).warnings.find((w) => w.startsWith("Java")) ?? "";
+    expect(await said(mixed)).toMatch(/: backend\/pom\.xml does not .* in backend, then .*--sbom \S*\/backend\/target\/bom\.json/);
+    // one locked module says nothing about the others, and a locked build script nothing about the project
+    const put = (file: string, text: string) => (mkdirSync(join(mixed, file, ".."), { recursive: true }), writeFileSync(join(mixed, file), text));
+    put("locked/build.gradle", "dependencies {}");
+    put("locked/gradle.lockfile", "a:b:1=x\n");
+    put("my app/build.gradle", "dependencies {}");
+    put("my app/buildscript-gradle.lockfile", "a:b:1=x\n");
+    put("backend/module/pom.xml", "<project/>");
+    put("plain/build.gradle", "apply plugin: 'base'");
+    for (const d of ["odd/build.gradle", "odd/pom.xml", "odd/gradle.lockfile"]) mkdirSync(join(mixed, d), { recursive: true }); // folders
+    put("a`$(id)/deep/pom.xml", "<project/>");
+    expect(await said(mixed)).toMatch(/: backend\/pom\.xml, my app\/build\.gradle, a\?\?\?id\?\/deep\/pom\.xml do not list/);
+  });
+
+  it("does not repeat the Java warning on a pull request that changes no build file", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "foster-maven-"));
+    const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false", ...args], { stdio: "pipe" });
+    git("init", "-q");
+    writeFileSync(join(dir, "requirements.txt"), "flask==2.0.1\n");
+    writeFileSync(join(dir, "pom.xml"), "<project/>\n");
+    git("add", ".");
+    git("commit", "-qm", "x");
+    expect((await scanProject(dir, { ...offline, since: "HEAD" })).warnings.join(" ")).not.toMatch(/Java/);
+    writeFileSync(join(dir, "pom.xml"), "<project/>\r\n"); // checked out on Windows
+    expect((await scanProject(dir, { ...offline, since: "HEAD" })).warnings.join(" ")).not.toMatch(/Java/);
+    writeFileSync(join(dir, "pom.xml"), "<project> </project>");
+    expect((await scanProject(dir, { ...offline, since: "HEAD" })).warnings.join(" ")).toMatch(/Java/);
   });
 });
 
@@ -129,6 +157,7 @@ describe("Java advisories", () => {
       const u = String(url);
       const all = Object.values(vulns).flat();
       if (u.includes("querybatch")) return new Response(JSON.stringify({ results: (JSON.parse(init!.body!) as { queries: { package: { name: string } }[] }).queries.map((q) => ({ vulns: (vulns[q.package.name] ?? []).map((v) => ({ id: v.id })) })) }));
+      if (u.endsWith("/v1/query")) return new Response(JSON.stringify({ vulns: vulns[(JSON.parse(init!.body!) as { package: { name: string } }).package.name] ?? [] }));
       if (u.includes("osv.dev")) return new Response(JSON.stringify(all.find((v) => u.endsWith(v.id))));
       const name = Object.keys(central).find((n) => u.includes(`/${n.split(":")[0]!.replace(/\./g, "/")}/${n.split(":")[1]}/`) || u.includes(encodeURIComponent(n)));
       const list = name === undefined ? 404 : central[name]!;
@@ -145,6 +174,31 @@ describe("Java advisories", () => {
     stub({ "x.one:core": vulns }, { "x.one:core": ["5.3.35", "5.3.39", "6.0.25", "6.0.26", "6.0.27"] });
     const [f] = await analyzeDependencies([dep("x.one:core", "5.3.35")], { registryFile: offline.registryFile, indexFile: offline.indexFile });
     expect([f?.kind, f?.fixedIn]).toEqual(["upgrade-available", "6.0.27"]);
+  });
+
+  it("does not send anyone to a release with vulnerabilities of its own", async () => {
+    const own = vuln("x.json:fast", [[{ introduced: "0" }, { fixed: "1.2.48" }]], "GHSA-1212-1212-1212");
+    const later = vuln("x.json:fast", [[{ introduced: "1.2.25" }, { fixed: "1.2.83" }]], "GHSA-3434-3434-3434"); // says nothing about 1.2.24
+    vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
+      const u = String(url);
+      if (u.includes("querybatch")) return new Response(JSON.stringify({ results: [{ vulns: [{ id: own.id }] }] }));
+      if (u.endsWith("/v1/query")) return new Response(JSON.stringify({ vulns: [own, later] }));
+      if (u.endsWith(own.id)) return new Response(JSON.stringify(own));
+      if (u.endsWith("maven-metadata.xml")) return new Response(["1.2.24", "1.2.48", "1.2.83", "2.0.0"].map((v) => `<version>${v}</version>`).join(""));
+      return new Response("", { status: 404 });
+    });
+    const [f] = await analyzeDependencies([dep("x.json:fast", "1.2.24")], { registryFile: offline.registryFile, indexFile: offline.indexFile });
+    expect(f?.fixedIn).toBe("1.2.83");
+  });
+
+  it("says what an upgrade fixes next to an advisory without a fix", async () => {
+    const all = [vuln("x.tow:core", [[{ introduced: "0" }]], "GHSA-5656-5656-5656"), { ...vuln("x.tow:core", [[{ introduced: "0" }, { fixed: "2.2" }]], "GHSA-7878-7878-7878"), database_specific: { severity: "CRITICAL" } }];
+    stub({ "x.tow:core": all }, { "x.tow:core": ["2.1", "2.2", "2.3"] });
+    const [f] = await analyzeDependencies([dep("x.tow:core", "2.1")], { registryFile: offline.registryFile, indexFile: offline.indexFile });
+    expect([f?.kind, f?.severity, f?.fixedIn, f?.advisories.map((a) => a.id), f?.fixable?.map((a) => a.id)]).toEqual(["orphaned-vulnerable", "CRITICAL", "2.2", ["GHSA-5656-5656-5656"], ["GHSA-7878-7878-7878"]]);
+    expect(f?.message).toMatch(/1 advisory\(ies\) with no fix anywhere.* 1 more is fixed upstream in 2\.2: upgrade for that one\./);
+    const md = formatMarkdown({ dir: ".", scannedAt: "", lockfiles: ["gradle.lockfile"], dependencyCount: 1, findings: [f!], summary: summarize([f!]), warnings: [] });
+    expect(md).toContain("; 1 more: upgrade to 2.2 |");
   });
 
   it("does not take a build stamp for the newest release", async () => {
@@ -206,6 +260,7 @@ describe("check for Java packages", () => {
     expect(parseSpec("log4j:log4j@1.2.17", "maven")).toEqual({ name: "log4j:log4j", version: "1.2.17" });
     expect(parseSpec("log4j:log4j", "maven")).toEqual({ name: "log4j:log4j", version: undefined });
     expect(notFoundHint("maven", "log4j")).toMatch(/group:artifact/);
+    expect(notFoundHint("maven", "Log4J:log4j", "log4j:log4j")).toMatch(/Did you mean log4j:log4j\?/);
     expect(notFoundHint("npm", "log4j")).toBe("");
     const asked: string[] = [];
     vi.stubGlobal("fetch", async (url: string) => (asked.push(String(url)), new Response("<project/>", { status: String(url).includes("9.9") ? 404 : 200 })));
