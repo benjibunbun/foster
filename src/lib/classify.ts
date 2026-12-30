@@ -1,6 +1,6 @@
 import type { RawPackage } from "./ecosystems.js";
 import type { AdvisorySummary, Ecosystem, MaintenanceStatus, OrphanRecord, Severity } from "./types.js";
-import { rangeIncludes } from "./versions.js";
+import { compareVersions, rangeIncludes } from "./versions.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -40,7 +40,12 @@ export function classify(pkg: RawPackage, now: Date = new Date()): Classificatio
     return { status: "unknown", reasons: ["no linked source repository"] };
   }
 
-  if (repo.archived) {
+  // Still releasing, but not from the archived repository: the project moved and only the link is old. A release soon
+  // after the last push says little, because that date can lag: then the registry must name another host (codeberg.org).
+  const gap = releaseAge !== null && releaseAge <= 365 && pushAge !== null ? pushAge - releaseAge : 0;
+  const [linked, archivedAt] = [host(pkg.repository_url), host(repo.html_url)];
+  const moved = gap > 365 || (gap > 30 && linked !== undefined && linked !== archivedAt);
+  if (repo.archived && !moved) {
     return { status: "dead", reasons: ["source repository is archived"] };
   }
 
@@ -77,6 +82,8 @@ export function classify(pkg: RawPackage, now: Date = new Date()): Classificatio
 
   return { status: "active", reasons: [] };
 }
+
+const host = (url: string | null | undefined) => /^(?:git\+)?https?:\/\/(?:www\.)?([^/]+)/i.exec(url ?? "")?.[1]?.toLowerCase();
 
 function years(days: number): string {
   if (days < 60) return `${days} days`;
@@ -122,6 +129,7 @@ const ADVISORY_ECOSYSTEM: Record<Ecosystem, string[]> = {
   go: ["go", "golang"],
   rubygems: ["rubygems", "gem"],
   packagist: ["packagist", "composer"],
+  maven: ["maven"],
 };
 
 /** Same pattern as MALWARE_TITLE in osv.ts; duplicated to keep this module free of network code. */
@@ -138,15 +146,20 @@ export function unpatchedAdvisories(pkg: RawPackage, ecosystem: Ecosystem): Advi
   const latest = pkg.latest_release_number ?? null;
   for (const adv of pkg.advisories ?? []) {
     if (adv.withdrawn_at) continue;
+    // OSV's copies carry no severity, list RustSec's "unmaintained" notices, and call Go modules unfixed that GitHub
+    // knows a fix for (aws-sdk-go). `scan` asks OSV itself, about the exact version.
+    if (adv.source_kind === "osv") continue;
     if ((adv.classification ?? "").toUpperCase() === "MALWARE") continue;
     if (MALWARE_TITLE.test(adv.title ?? "")) continue;
     for (const p of adv.packages ?? []) {
       if (p.package_name !== pkg.name) continue;
       if (p.ecosystem && !ADVISORY_ECOSYSTEM[ecosystem].includes(p.ecosystem.toLowerCase())) continue;
       for (const v of p.versions ?? []) {
-        if (v.first_patched_version) continue;
+        // Java advisories can name a fix that only came out under another name (log4j:log4j "2.0", newest 1.2.17).
+        const released = !(ecosystem === "maven" && latest && v.first_patched_version && compareVersions(latest, v.first_patched_version, ecosystem) < 0);
+        if (v.first_patched_version && released) continue;
         // If the newest release is outside the range, upgrading fixes it: not an orphan problem.
-        if (latest && !rangeIncludes(v.vulnerable_version_range ?? undefined, latest)) continue;
+        if (latest && !rangeIncludes(v.vulnerable_version_range ?? undefined, latest, ecosystem)) continue;
         const id = adv.identifiers?.find((x) => x.startsWith("GHSA-")) ?? adv.url?.split("/").pop() ?? adv.uuid ?? "unknown";
         const key = `${id}|${v.vulnerable_version_range ?? ""}`;
         if (seen.has(key)) continue;
@@ -186,7 +199,7 @@ export function toOrphanRecord(pkg: RawPackage, ecosystem: Ecosystem, now: Date 
     dependentPackages,
     latestVersion: pkg.latest_release_number ?? null,
     latestReleaseAt: pkg.latest_release_published_at ?? null,
-    repoUrl: pkg.repo_metadata?.html_url ?? pkg.repository_url ?? null,
+    repoUrl: [pkg.repo_metadata?.html_url, pkg.repository_url].find((u) => host(u)) ?? null, // some Java packages say "private"
     archived: Boolean(pkg.repo_metadata?.archived),
     lastPushAt: pkg.repo_metadata?.pushed_at ?? null,
     publishers: Array.isArray(pkg.maintainers) ? pkg.maintainers.length : null,

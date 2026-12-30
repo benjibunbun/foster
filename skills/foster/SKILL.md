@@ -83,9 +83,11 @@ command exactly as you will run it: keep `cd packages/web && …`, `--prefix`, `
 2. Before the first `npm install` (or `pnpm install`, `pip install -r`, …) in the new project, guard
    it again: Foster reads the generated package.json and lockfile.
 3. When you add a dependency by editing a manifest instead of running a command, check each new name
-   first: `foster-oss check <name>@<version>` (add `--ecosystem pypi|cargo|go|rubygems|packagist`
+   first: `foster-oss check <name>@<version>` (add `--ecosystem pypi|cargo|go|rubygems|packagist|maven`
    outside npm). It exits 1 for known malware, a name that does not exist, or a version that does not exist
    ("VERSION NOT FOUND"). "not found" means the name does not exist: never invent a replacement name, ask the user.
+   For maven it only means that the package is not on Maven Central: `androidx.*` and others live in Google's
+   repository, which Foster does not check.
 
 ## Never work around a block
 

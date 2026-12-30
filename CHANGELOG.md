@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased
+
+**`scan` and `check` cover Java (Maven)** (#5).
+- `scan` reads `gradle.lockfile` (also the `buildscript-` and `settings-` ones), and Maven packages in an SBOM, which
+  were skipped before. A `pom.xml` does not list the versions that get installed, so `scan` says that Java was not
+  checked and names the command that writes an SBOM.
+- `foster-oss check org.apache.logging.log4j:log4j-core@2.14.1 --ecosystem maven` (`group:artifact:version` works too).
+- "Fixed in" is a release that is on Maven Central and that none of the advisories covers (for a package that is not
+  there, such as `androidx.*`, it is the version the advisory names). Java advisories often
+  name one that only came out under another name: `log4j:log4j` "2.0", `bcprov-jdk15on` "1.78". Those are reported
+  as having no fix, with the package's successor.
+- Versions are ordered the way Maven orders them (`1.0.Final` is `1.0`, `32.0.0-android` comes before `32.0.0-jre`).
+- The Orphan Index gains Maven Central's critical packages with its next weekly refresh.
+- `guard` does not check `mvn` or `gradle` commands.
+
+A repository with a `gradle.lockfile` gets findings it did not have before, so its CI can fail, also with the GitHub
+Action's default `fail-on: orphaned-vulnerable`.
+
+**One bad entry in a lockfile no longer switches off the check of every other package.** OSV refuses a whole request
+because of one name of 1,500 characters, and `scan` then reported nothing with exit code 0. Entries whose name or
+version no registry accepts are now left out, with a warning; they also no longer reach the pull request comment.
+
+**An SBOM that lists packages without versions says so.** GitHub's own export does that for most Java packages; `scan`
+skipped them without a word.
+
+**`check` says when a lookup failed**, instead of only "no known vulnerabilities".
+
+**Packages whose project moved away from an archived repository are no longer called dead**: `image-size`,
+`prosemirror-transform`, `spin`, `dirs`. They still release, from another host than the one that was archived.
+
+**`check` and the Orphan Index go by GitHub's advisories only, as before.** On 29 December the package data Foster reads
+started to include OSV's copies. Some only say that a crate is unmaintained, and `foster-oss check paste --ecosystem cargo`
+listed that as an "advisory with no fix"; others repeat a GitHub advisory without its severity.
+
 ## 0.10.0
 
 **`scan` can leave out an advisory you have looked at and accept** (#4), so CI stays green without lowering

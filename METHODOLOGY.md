@@ -6,7 +6,7 @@ this document must change whenever that code does.
 
 ## Which packages
 
-The index covers the **ecosyste.ms critical set** for npm, PyPI, crates.io (Cargo), the Go module proxy, RubyGems and Packagist: the top packages per registry
+The index covers the **ecosyste.ms critical set** for npm, PyPI, crates.io (Cargo), the Go module proxy, RubyGems, Packagist and Maven Central: the top packages per registry
 by a blend of downloads and dependent repositories (2,295 npm + 522 PyPI packages in November 2026).
 `foster-oss scan` also looks up, live, any package in your lockfile that has a vulnerability with no
 fixed version, even if it is not in the critical set.
@@ -21,7 +21,7 @@ Rules, applied in order:
 | Status | Rule |
 |---|---|
 | **dead** | The registry marks the package deprecated or removed. |
-| **dead** | The source repository is archived. |
+| **dead** | The source repository is archived, unless the project moved: it had a release in the past year, more than a year after the last push (or more than 30 days after it, when the registry links another host such as codeberg.org). |
 | **dead** | Issues or PRs were opened in the past year, **none** were closed or merged, and there was no push and no release in the past year. |
 | **dormant** | No release and no push in the past year. (Also: no linked repository and no release for 2+ years.) |
 | **unknown** | No linked repository and a release within 2 years, or no activity data at all. |
@@ -36,13 +36,14 @@ only proposes action when a package is unmaintained **and** has a real problem n
 
 ## "Advisory with no fix"
 
-An advisory counts as unfixed for a package only when all of these hold:
+An advisory reviewed by GitHub counts as unfixed for a package only when all of these hold:
 
 1. it is not withdrawn;
 2. it is not a malware or hijacked-release report (GitHub classification `MALWARE`, or a title
    mentioning malware, compromise, hijack, protestware, sabotage). Those need "avoid that
    version", not a patch, and are already flagged by `npm audit`;
-3. no patched version is published for it;
+3. no patched version is published for it (for Java: under that name; advisories for `log4j:log4j` say "fixed in 2.0", which
+   only came out as `org.apache.logging.log4j:log4j-core`);
 4. **the latest release is still inside the vulnerable range**. If a newer release escapes the range,
    upgrading fixes it, even when the advisory database never recorded a "patched version".
 
@@ -52,7 +53,10 @@ remain, all in unmaintained packages.
 
 In `scan`, the same logic runs on [OSV](https://osv.dev) data for your exact installed versions:
 an OSV `fixed` event means "upgrade"; a `last_affected` bound below the newest release also means
-"upgrade"; anything else is "no fix".
+"upgrade"; anything else is "no fix". For Java packages, Maven Central's list of releases decides: the fix is the
+lowest final release above yours that none of the fixable advisories covers, for your platform (`-jre`, `.jre11`)
+when there is one. A major version that the advisory skips (Spring Boot 3.0, out of support, between the 2.7 and 3.3 it
+lists) is only named when nothing else is left. For a package that is not on Maven Central it is the version the advisory names.
 
 ## Priority score
 
@@ -76,7 +80,9 @@ overlap between packages (one repository depending on 50 orphaned packages count
 
 ## Known limitations
 
-- Six ecosystems so far (npm, PyPI, Cargo, Go, RubyGems, Packagist); Maven, NuGet and others are not covered yet.
+- Seven ecosystems so far (npm, PyPI, Cargo, Go, RubyGems, Packagist, Maven); NuGet and others are not covered yet.
+- Java: Maven Central only, not Google's or a company's own repository. A package that lives on under another name
+  (`bcprov-jdk15on`) can look active, because its repository is.
 - Only the critical set is classified in bulk; long-tail packages are looked up on demand.
 - Issue activity is a proxy; a maintainer who reads everything but closes nothing looks "dead".
 - Advisory ranges that cannot be parsed are kept (counted as unfixed) to err on the side of caution.

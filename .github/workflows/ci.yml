@@ -74,6 +74,23 @@ jobs:
           echo '{"peerDependencies":{"crossenv":"0.0.2-security"}}' > "$o/package.json"
           (cd "$o" && check_guard 1 "npm install") || exit 1
 
+      - name: A Maven project is checked with the command scan suggests
+        shell: bash
+        run: |
+          cd "$(mktemp -d)"
+          cat > pom.xml <<'XML'
+          <project xmlns="http://maven.apache.org/POM/4.0.0">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>t</groupId><artifactId>t</artifactId><version>1</version>
+            <dependencies>
+              <dependency><groupId>org.apache.logging.log4j</groupId><artifactId>log4j-core</artifactId><version>2.14.1</version></dependency>
+            </dependencies>
+          </project>
+          XML
+          $(node "$GITHUB_WORKSPACE/dist/cli.js" scan . | grep -oE 'mvn [A-Za-z0-9.:-]+') -B -q
+          node "$GITHUB_WORKSPACE/dist/cli.js" scan --sbom target/bom.json | tee report.txt
+          grep -q 'log4j-core@2.14.1 \[CRITICAL\]' report.txt
+
   shells:
     # The package as users get it (npm pack, npm i -g), run from every shell agents use: npm's shims
     # differ per platform, and PowerShell drops "--" on the way into the .ps1 shim.

@@ -1,17 +1,17 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, statSync, type Dirent } from "node:fs";
+import { existsSync, readdirSync, statSync, type Dirent } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { readSbom } from "./sbom.js";
 import { maxSeverity, toOrphanRecord } from "./classify.js";
 import { findPatch, indexByName, indexKey, loadOrphanIndex, loadRegistry, type PatchRegistry } from "./data.js";
-import { getPackage } from "./ecosystems.js";
+import { getPackage, mavenReleases, onMavenCentral } from "./ecosystems.js";
 import { mapLimit } from "./http.js";
 import { findIgnoreRule, loadIgnoreRules, type IgnoreRule } from "./ignore.js";
 import { detectLockfiles, mergeInto, readDependencies } from "./lockfile.js";
-import { describeForDependency, isInformational, isMalwareRecord, getVulns, openHijack, lowestFixAbove, newerReleaseEscapes, queryBatch, type OsvVuln, type VulnForDependency } from "./osv.js";
+import { describeForDependency, isInformational, isMalwareRecord, isPatchedBuild, getVulns, namedFixes, openHijack, lowestFixAbove, mavenFix, newerReleaseEscapes, queryBatch, type OsvVuln, type VulnForDependency } from "./osv.js";
 import { compareVersions, rangeIncludes } from "./versions.js";
 import { alternativesFor } from "./replacements.js";
-import type { AdvisorySummary, Dependency, Finding, FindingSummary, IgnoredAdvisory, MaintenanceStatus, OrphanRecord, ScanResult, Severity } from "./types.js";
+import type { AdvisorySummary, Dependency, Ecosystem, Finding, FindingSummary, IgnoredAdvisory, MaintenanceStatus, OrphanRecord, ScanResult, Severity } from "./types.js";
 
 export interface ScanOptions {
   /** Use only data bundled with this release: no OSV, no ecosyste.ms, no remote registry. */
@@ -41,9 +41,14 @@ const SKIP_DIRS = new Set(["node_modules", ".git", "vendor", "target", "dist", "
 
 /** Directories under `root` (including root) that contain at least one supported lockfile. */
 export function findProjectDirs(root: string, maxDepth = 6): string[] {
+  return subfolders(root, maxDepth).filter((dir) => detectLockfiles(dir).length);
+}
+
+/** `root` and the folders under it worth looking into. */
+function subfolders(root: string, maxDepth = 6): string[] {
   const out: string[] = [];
   const walk = (dir: string, depth: number) => {
-    if (detectLockfiles(dir).length) out.push(dir);
+    out.push(dir);
     if (depth >= maxDepth) return;
     let entries: Dirent[];
     try {
@@ -76,7 +81,8 @@ export function projectDir(dirInput: string): string {
 export async function scanProject(dirInput: string, opts: ScanOptions = {}): Promise<ScanResult> {
   const dir = projectDir(dirInput);
   const warnings: string[] = [];
-  const projectDirs = opts.recursive ? findProjectDirs(dir) : [dir];
+  const folders = opts.recursive ? subfolders(dir) : [dir];
+  const projectDirs = folders.filter((d) => detectLockfiles(d).length);
   const lockfiles: string[] = [];
   const all: Dependency[] = [];
   let unchanged = 0;
@@ -101,8 +107,18 @@ export async function scanProject(dirInput: string, opts: ScanOptions = {}): Pro
   }
   if (lockfiles.length === 0) {
     warnings.push(
-      `no supported lockfile found${opts.recursive ? " in this folder or its subfolders" : " (use --recursive for monorepos)"}: package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lock, uv.lock, poetry.lock, Pipfile.lock, requirements.txt, Cargo.lock, go.mod, Gemfile.lock, composer.lock`,
+      `no supported lockfile found${opts.recursive ? " in this folder or its subfolders" : " (use --recursive for monorepos)"}: package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lock, uv.lock, poetry.lock, Pipfile.lock, requirements.txt, Cargo.lock, go.mod, Gemfile.lock, composer.lock, gradle.lockfile`,
     );
+  }
+  // Most Java projects have no lockfile, and their build files do not say which versions end up installed.
+  const javaBuild = lockfiles.some((f) => f.endsWith("gradle.lockfile"))
+    ? undefined
+    : folders.flatMap((d) => ["pom.xml", "build.gradle", "build.gradle.kts"].map((f) => join(d, f))).find((f) => existsSync(f));
+  if (javaBuild) {
+    const file = relative(dir, javaBuild).replace(/\\/g, "/");
+    const folder = file.slice(0, file.lastIndexOf("/") + 1);
+    const how = file.endsWith("pom.xml") ? `run \`mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom\`${folder && ` in ${folder}`}, then \`foster-oss scan --sbom ${folder}target/bom.json\`` : "turn on Gradle's dependency locking (gradle.lockfile), or write an SBOM with the CycloneDX plugin and use `foster-oss scan --sbom <file>`";
+    warnings.push(`Java dependencies were not checked: ${file} does not list the versions that get installed. To check them, ${how}`);
   }
   // The same package version used by several sub-projects is reported once (first lockfile wins).
   const merged = new Map<string, Dependency>();
@@ -159,6 +175,7 @@ export async function scanSbom(file: string, opts: ScanOptions = {}): Promise<Sc
   const sbom = readSbom(path);
   const skipped = Object.entries(sbom.skipped);
   if (skipped.length) warnings.push(`not covered yet: ${skipped.map(([t, n]) => `${n} ${t}`).join(", ")} package(s)`);
+  for (const [ecosystem, n] of Object.entries(sbom.unversioned)) warnings.push(`${n} ${ecosystem} package(s) have no version in this SBOM and were not checked`);
   if (sbom.dependencies.length === 0) warnings.push(`no supported packages with versions found in this ${sbom.format} SBOM`);
   const ignored: IgnoredAdvisory[] = [];
   const findings = await analyzeDependencies(sbom.dependencies, { ...opts, ignore: opts.ignore ?? loadIgnoreRules(dirname(path), warnings) }, warnings, ignored);
@@ -174,7 +191,15 @@ export async function scanSbom(file: string, opts: ScanOptions = {}): Promise<Sc
   };
 }
 
-export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions = {}, warnings: string[] = [], ignored: IgnoredAdvisory[] = []): Promise<Finding[]> {
+/** Control characters, spaces, quotes and pipes are in no registry's names or versions, nor is a version of 10,000 dashes. */
+const plausible = (s: string, max: number) => s.length <= max && /^[^\s`|<>\p{Cc}\p{Cf}\p{Cs}]+$/u.test(s);
+
+export async function analyzeDependencies(listed: Dependency[], opts: ScanOptions = {}, warnings: string[] = [], ignored: IgnoredAdvisory[] = []): Promise<Finding[]> {
+  // A lockfile in a pull request can hold anything. One such entry makes OSV refuse the whole request, and with it the
+  // check of every other package; the rest would end up in a terminal or a pull request comment.
+  const deps = listed.filter((d) => plausible(d.name, 512) && plausible(d.version, 256));
+  if (deps.length < listed.length) warnings.push(`${listed.length - deps.length} package(s) have a name or version that no registry accepts and were not checked`);
+  for (const d of deps) if (d.via) d.via = d.via.filter((v) => plausible(v, 512));
   /** Does the project ignore this advisory for this package? If so, it is listed in `ignored`, once. */
   const isIgnored = (dep: Dependency, advisory: string, severity: Severity = "UNKNOWN"): boolean => {
     const rule = findIgnoreRule(opts.ignore ?? [], dep.ecosystem, dep.name, advisory);
@@ -207,6 +232,25 @@ export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions 
     warnings.push(`could not fetch vulnerability details: ${(err as Error).message}`);
   }
 
+  // Advisories for Java packages name fixes that were never released under that name: ask Maven Central what exists.
+  // Only Java names have the form group:artifact, so this map needs no ecosystem in its key.
+  const releases = new Map<string, string[]>();
+  const javaNames = [...new Set(deps.filter((d, i) => d.ecosystem === "maven" && vulnIds[i]?.length).map((d) => d.name))];
+  let unanswered = 0;
+  await mapLimit(javaNames, 12, async (name) => {
+    try {
+      const found = await mavenReleases(name);
+      if (!found) return;
+      const named = new Set(deps.flatMap((d, i) => (d.name === name ? vulnIds[i]!.flatMap((id) => (vulnDetails.has(id) ? namedFixes(vulnDetails.get(id)!, d) : [])) : [])));
+      const unlisted = [...named].filter((v) => !found.versions.some((r) => compareVersions(r, v, "maven") === 0));
+      const present = await Promise.all(unlisted.map((v) => onMavenCentral(name, v)));
+      releases.set(name, [...found.versions, ...unlisted.filter((_, i) => present[i])].sort((a, b) => compareVersions(a, b, "maven")));
+    } catch {
+      unanswered++;
+    }
+  });
+  if (unanswered) warnings.push(`Maven Central did not answer for ${unanswered} package(s): their fixed versions are the ones the advisories name, released or not`);
+
   // 2. Per-dependency vulnerability descriptions.
   interface Pending {
     dep: Dependency;
@@ -220,9 +264,10 @@ export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions 
     for (const id of vulnIds[i] ?? []) {
       const v = vulnDetails.get(id);
       if (!v || v.withdrawn || isInformational(v)) continue;
+      if (isPatchedBuild(v, dep)) continue;
       const hijacked = openHijack(v);
       if (hijacked !== undefined && hijacked !== "0" && compareVersions(hijacked, dep.version) !== 0 && !isMalwareRecord(v)) continue; // a later, clean release
-      vulns.push(describeForDependency(v, dep));
+      vulns.push(describeForDependency(v, dep, releases.get(dep.name)));
     }
     // from git or a URL: the registry's advisories and status describe another artefact. Known malware stays.
     const counted = dep.external ? vulns.filter((v) => v.isMalware) : vulns;
@@ -232,7 +277,7 @@ export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions 
     // Offline, fall back to the index's own list of unpatched advisories for this package.
     if (opts.offline && record) {
       for (const a of record.unpatchedAdvisories) {
-        if (!a.range || rangeIncludes(a.range, dep.version)) vulns.push({ advisory: a, fixedVersions: [], lastAffected: [], isMalware: false });
+        if (!a.range || rangeIncludes(a.range, dep.version, dep.ecosystem)) vulns.push({ advisory: a, fixedVersions: [], lastAffected: [], isMalware: false });
       }
     }
     // malware is never ignored, whatever the project's file says
@@ -265,7 +310,7 @@ export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions 
     if (malware.length) {
       const advisories = dedupeAdvisories(malware.map((v) => ({ ...v.advisory, severity: "CRITICAL" as Severity })));
       // "0.1.10-0" is RustSec's way to end a range, not a release anyone can move to
-      const fix = highestVersion(malware.flatMap((v) => v.fixedVersions).filter((f) => !f.endsWith("-0")));
+      const fix = highestVersion(malware.flatMap((v) => v.fixedVersions).filter((f) => !f.endsWith("-0")), p.dep.ecosystem);
       findings.push({
         kind: "malicious",
         dependency: p.dep,
@@ -280,19 +325,21 @@ export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions 
     const unpatched: AdvisorySummary[] = [];
     const fixable: AdvisorySummary[] = [];
     const fixes: string[] = [];
+    const released = releases.get(p.dep.name);
+    const javaFix = released && mavenFix(p.vulns, released, p.dep.version);
     for (const v of p.vulns) {
       if (v.fixedVersions.length > 0) {
         fixable.push(v.advisory);
-        const f = lowestFixAbove(p.dep, v.fixedVersions);
+        const f = released ? javaFix : lowestFixAbove(p.dep, v.fixedVersions);
         if (f) fixes.push(f);
-      } else if (newerReleaseEscapes(v, p.record?.latestVersion)) {
+      } else if (newerReleaseEscapes(v, p.record?.latestVersion, p.dep.ecosystem)) {
         fixable.push(v.advisory);
         fixes.push(p.record!.latestVersion!);
       } else {
         unpatched.push(v.advisory);
       }
     }
-    const f = toFinding(p.dep, dedupeAdvisories(unpatched), dedupeAdvisories(fixable), highestVersion(fixes), p.record, registry, opts.includeStaged ?? false, (id) => isIgnored(p.dep, id), ignored.some((i) => i.ecosystem === p.dep.ecosystem && i.package === p.dep.name && i.version === p.dep.version));
+    const f = toFinding(p.dep, dedupeAdvisories(unpatched), dedupeAdvisories(fixable), highestVersion(fixes, p.dep.ecosystem), p.record, registry, opts.includeStaged ?? false, (id) => isIgnored(p.dep, id), ignored.some((i) => i.ecosystem === p.dep.ecosystem && i.package === p.dep.name && i.version === p.dep.version));
     if (f) {
       // Where to go next: a maintained replacement, for anything that is not a plain upgrade.
       if (f.kind !== "upgrade-available") f.alternatives = alternativesFor(f.dependency.ecosystem, f.dependency.name);
@@ -378,9 +425,9 @@ function toFinding(
 }
 
 /** Highest of several fix versions: upgrading to it fixes every listed advisory. */
-function highestVersion(versions: string[]): string | undefined {
+function highestVersion(versions: string[], ecosystem: Ecosystem): string | undefined {
   if (versions.length === 0) return undefined;
-  return [...versions].sort(compareVersions).at(-1);
+  return [...versions].sort((a, b) => compareVersions(a, b, ecosystem)).at(-1);
 }
 
 export function sortFindings(findings: Finding[]): Finding[] {

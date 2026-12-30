@@ -108,7 +108,7 @@ export function formatText(result: ScanResult, color = false, showAll = false): 
     const note = f.dependency.direct ? "" : ` (${relationNote(f.dependency).replace(/^transitive, via /, stuck ? "transitive, via unmaintained " : "$&")})`;
     lines.push(`${tag} ${f.dependency.name}@${f.dependency.version}${sev}${c(90, note)}`);
     // "Upgrade normally" does not hold when the only parent will never update (see the line under the list)
-    lines.push(`               ${f.message.replace(/^[^:]+: /, "").replace(stuck ? / Upgrade normally; no patch needed\.$/ : /$^/, "")}`);
+    lines.push(`               ${f.message.replace(`${f.dependency.name}@${f.dependency.version}: `, "").replace(stuck ? / Upgrade normally; no patch needed\.$/ : /$^/, "")}`);
     for (const a of f.advisories.slice(0, 3)) lines.push(c(90, `               - ${a.id}: ${a.title}`));
     if (f.advisories.length > 3) lines.push(c(90, `               - ...and ${f.advisories.length - 3} more`));
     if (f.funding?.length) lines.push(c(35, `               fund: ${f.funding.slice(0, 2).map((u) => `${fundingLabel(u)} (${u})`).join(", ")}`));
@@ -274,7 +274,7 @@ export function formatSarif(result: ScanResult, version: string, baseDir: string
       }
       lockText.set(source, lines);
     }
-    const needles = [`node_modules/${name}"`, `"${name}"`, `/${name}@`, `${name}@`, ` ${name} `, name];
+    const needles = [`node_modules/${name}"`, `"${name}"`, `/${name}@`, `${name}@`, ` ${name} `, `${name}:`, name];
     for (const n of needles) {
       const i = lines.findIndex((l) => l.includes(n));
       if (i >= 0) return i + 1;

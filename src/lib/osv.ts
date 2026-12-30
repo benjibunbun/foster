@@ -10,6 +10,7 @@ export const OSV_ECOSYSTEM: Record<Ecosystem, string> = {
   go: "Go",
   rubygems: "RubyGems",
   packagist: "Packagist",
+  maven: "Maven",
 };
 
 interface OsvBatchResponse {
@@ -52,6 +53,8 @@ export interface VulnForDependency {
   fixedVersions: string[];
   /** Highest version known to be affected ("last_affected" events). A newer release is then not affected. */
   lastAffected: string[];
+  /** Java: those of `fixedVersions` under a major version the advisory does not mention, between two that it does. */
+  betweenLines?: string[];
   isMalware: boolean;
 }
 
@@ -120,24 +123,42 @@ function displayId(v: OsvVuln): string {
   return v.aliases?.find((a) => a.startsWith("GHSA-")) ?? v.id;
 }
 
-/** Summarise one OSV vulnerability from the point of view of a single dependency. */
-export function describeForDependency(v: OsvVuln, dep: Dependency): VulnForDependency {
-  const fixed: string[] = [];
-  const lastAffected: string[] = [];
+/**
+ * Summarise one OSV vulnerability from the point of view of a single dependency.
+ *
+ * With `releases` (every release of a Maven package, ascending) the fixes are the newer releases the advisory
+ * does not cover, not the version it names: Java advisories often name one that only came out under another
+ * name (log4j:log4j "2.0", bcprov-jdk15on "1.78").
+ */
+export function describeForDependency(v: OsvVuln, dep: Dependency, releases?: string[]): VulnForDependency {
+  let fixed: string[] = [];
+  let lastAffected: string[] = [];
+  let betweenLines: string[] | undefined;
   let severity: Severity = normalizeSeverity(v.database_specific?.severity);
   const installed = stripV(dep.version);
-  for (const aff of v.affected ?? []) {
-    if (!sameName(aff.package?.name, dep)) continue;
+  for (const aff of affectedFor(v, dep)) {
     if (severity === "UNKNOWN") severity = normalizeSeverity(aff.database_specific?.severity);
-    for (const range of aff.ranges ?? []) {
-      // GIT ranges hold commit hashes, not release versions.
-      if (range.type && range.type !== "SEMVER" && range.type !== "ECOSYSTEM") continue;
-      const end = intervalEndFor(range.events ?? [], installed);
+    for (const range of releaseRanges(aff)) {
+      const end = intervalEndFor(range.events ?? [], installed, dep.ecosystem);
       if (end === "unrelated") continue;
       if (end?.fixed) fixed.push(end.fixed);
       if (end?.last_affected) lastAffected.push(end.last_affected);
       // end === null: the installed version is in an open-ended interval, nothing fixes it on this line.
     }
+  }
+  if (releases && coversMaven(v, dep, dep.version)) {
+    const order = (a: string, b: string) => compareVersions(a, b, "maven");
+    const events = affectedFor(v, dep).flatMap((aff) => releaseRanges(aff).flatMap((r) => r.events ?? []));
+    // a beta is only a way out when the advisory names a fix at or below it, or when a beta is what is installed
+    const beta = (r: string) => isMavenPrerelease(r) && !isMavenPrerelease(installed) && !events.some((e) => e.fixed !== undefined && order(e.fixed, r) <= 0);
+    fixed = releases.filter((r) => order(r, installed) > 0 && !coversMaven(v, dep, r) && !beta(r));
+    const starts = events.flatMap((e) => (e.introduced && e.introduced !== "0" ? e.introduced : []));
+    const ends = events.flatMap((e) => e.fixed ?? e.last_affected ?? []).sort(order);
+    betweenLines = fixed.filter((r) => {
+      const end = ends.filter((x) => order(withoutPlatform(x), withoutPlatform(r)) <= 0).at(-1);
+      return starts.some((x) => order(x, r) > 0) && (end === undefined || mavenMajor(end) !== mavenMajor(r));
+    });
+    lastAffected = [];
   }
   const id = displayId(v);
   const isMalware = isMalwareRecord(v, installed);
@@ -150,8 +171,46 @@ export function describeForDependency(v: OsvVuln, dep: Dependency): VulnForDepen
     },
     fixedVersions: [...new Set(fixed)],
     lastAffected: [...new Set(lastAffected)],
+    ...(betweenLines?.length ? { betweenLines } : {}),
     isMalware,
   };
+}
+
+const affectedFor = (v: OsvVuln, dep: Dependency) => (v.affected ?? []).filter((aff) => sameName(aff.package?.name, dep));
+/** GIT ranges hold commit hashes, not release versions. */
+const releaseRanges = (aff: NonNullable<OsvVuln["affected"]>[number]) => (aff.ranges ?? []).filter((r) => !r.type || r.type === "SEMVER" || r.type === "ECOSYSTEM");
+
+/** Does the advisory cover this Maven release? Where there are ranges, OSV's list of versions is made from them, platform builds in the wrong place. */
+function coversMaven(v: OsvVuln, dep: Dependency, version: string): boolean {
+  return affectedFor(v, dep).some((aff) => {
+    const ranges = releaseRanges(aff);
+    // compared as versions: Bouncy Castle's "1.81" is listed as "1.81.0"
+    if (!ranges.length) return aff.versions?.some((x) => compareVersions(x, version, "maven") === 0);
+    return ranges.some((r) => intervalEndFor(r.events ?? [], version, "maven") !== "unrelated") || (mavenPlatform(version) === undefined && aff.versions?.includes(version));
+  });
+}
+
+/**
+ * The one release to move to: none of the fixable advisories covers it (the highest of their separate fixes may be
+ * vulnerable on its own line). A line no advisory mentions comes last: Spring Boot 3.0.0 is not listed because that
+ * line is out of support, not because it is fixed.
+ */
+export function mavenFix(vulns: VulnForDependency[], releases: string[], installed: string): string | undefined {
+  const fixable = vulns.filter((v) => v.fixedVersions.length).map((v) => ({ fixed: new Set(v.fixedVersions), between: new Set(v.betweenLines) }));
+  if (!fixable.length) return undefined;
+  const clean = releases.filter((r) => compareVersions(r, installed, "maven") > 0 && fixable.every((v) => v.fixed.has(r)));
+  const settled = clean.filter((r) => !fixable.some((v) => v.between.has(r)));
+  return pickMavenRelease(settled.length ? settled : clean, installed);
+}
+
+/** The patched release for another platform: OSV sorts mssql-jdbc's "12.8.2.jre8" below the fix, "12.8.2.jre11". */
+export function isPatchedBuild(v: OsvVuln, dep: Dependency): boolean {
+  return dep.ecosystem === "maven" && mavenPlatform(dep.version) !== undefined && affectedFor(v, dep).length > 0 && !coversMaven(v, dep, dep.version);
+}
+
+/** The fixes an advisory names for this package, released under its name or not. */
+export function namedFixes(v: OsvVuln, dep: Dependency): string[] {
+  return affectedFor(v, dep).flatMap((aff) => releaseRanges(aff).flatMap((r) => (r.events ?? []).flatMap((e) => e.fixed ?? [])));
 }
 
 function stripV(version: string): string {
@@ -164,16 +223,20 @@ function stripV(version: string): string {
  * version: { fixed } or { last_affected }, null when that interval is open-ended (no fix), or
  * "unrelated" when no interval contains it.
  */
-export function intervalEndFor(events: OsvRangeEvent[], installed: string): { fixed?: string; last_affected?: string } | null | "unrelated" {
+export function intervalEndFor(events: OsvRangeEvent[], installed: string, ecosystem?: Ecosystem): { fixed?: string; last_affected?: string } | null | "unrelated" {
   let start: string | null = null;
-  const cmp = (a: string, b: string) => compareVersions(stripV(a), stripV(b));
+  const maven = ecosystem === "maven";
+  const plain = (v: string) => (maven ? withoutPlatform(stripV(v)) : stripV(v));
+  const cmp = (a: string, b: string) => compareVersions(plain(a), plain(b), ecosystem);
+  // 10.0.0-alpha0 sorts below "introduced: 10.0.0", but it is no way out of the 9.x line
+  const reached = (from: string) => from === "0" || cmp(installed, from) >= 0 || (maven && sameMavenNumber(installed, from));
   for (const ev of events) {
     if (ev.introduced !== undefined) {
       start = ev.introduced;
       continue;
     }
     if (start === null) continue;
-    const afterStart = start === "0" || cmp(installed, start) >= 0;
+    const afterStart = reached(start);
     if (ev.fixed !== undefined) {
       if (afterStart && cmp(installed, ev.fixed) < 0) return { fixed: ev.fixed };
       start = null;
@@ -182,7 +245,7 @@ export function intervalEndFor(events: OsvRangeEvent[], installed: string): { fi
       start = null;
     }
   }
-  if (start !== null && (start === "0" || cmp(installed, start) >= 0)) return null;
+  if (start !== null && reached(start)) return null;
   return "unrelated";
 }
 
@@ -276,15 +339,15 @@ export async function malwareReports(ecosystem: Ecosystem, name: string, version
 }
 
 export { compareVersions } from "./versions.js";
-import { compareVersions } from "./versions.js";
+import { compareVersions, isMavenPrerelease, mavenPlatform, pickMavenRelease, mavenMajor, sameMavenNumber, withoutPlatform } from "./versions.js";
 
 /**
  * Is there a release newer than every "last_affected" bound? Then upgrading fixes the advisory,
  * even though OSV records no explicit "fixed" event.
  */
-export function newerReleaseEscapes(v: VulnForDependency, latest: string | null | undefined): boolean {
+export function newerReleaseEscapes(v: VulnForDependency, latest: string | null | undefined, ecosystem?: Ecosystem): boolean {
   if (!latest || v.lastAffected.length === 0 || v.fixedVersions.length > 0) return false;
-  return v.lastAffected.every((la) => compareVersions(latest, la) > 0);
+  return v.lastAffected.every((la) => compareVersions(latest, la, ecosystem) > 0);
 }
 
 function sameName(name: string | undefined, dep: Dependency): boolean {
@@ -305,8 +368,8 @@ export function lowestFixAbove(dep: Dependency, fixedVersions: string[]): string
   if (fixedVersions.length === 0) return undefined;
   const installed = dep.version.replace(/^v(?=\d)/, "");
   const above = fixedVersions
-    .filter((f) => compareVersions(f.replace(/^v(?=\d)/, ""), installed) > 0)
-    .sort((a, b) => compareVersions(a.replace(/^v(?=\d)/, ""), b.replace(/^v(?=\d)/, "")));
+    .filter((f) => compareVersions(f.replace(/^v(?=\d)/, ""), installed, dep.ecosystem) > 0)
+    .sort((a, b) => compareVersions(a.replace(/^v(?=\d)/, ""), b.replace(/^v(?=\d)/, ""), dep.ecosystem));
   // Never suggest a fix below the installed version: that would be a downgrade.
   return above[0];
 }

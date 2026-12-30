@@ -35,6 +35,8 @@ export interface FetchJsonOptions {
   timeoutMs?: number;
   retries?: number;
   headers?: Record<string, string>;
+  /** Return the body as text: Maven Central answers in XML. */
+  text?: boolean;
 }
 
 export async function fetchJson<T>(url: string, opts: FetchJsonOptions = {}): Promise<T> {
@@ -64,7 +66,7 @@ export async function fetchJson<T>(url: string, opts: FetchJsonOptions = {}): Pr
       if (!res.ok) {
         throw new HttpError(res.status, url, `HTTP ${res.status} from ${url}`);
       }
-      return (await res.json()) as T;
+      return (opts.text ? await res.text() : await res.json()) as T;
     } catch (err) {
       if (err instanceof HttpError && err.status !== 429 && err.status < 500) throw err;
       lastError = err;

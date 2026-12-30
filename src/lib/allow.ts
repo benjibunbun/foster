@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import type { Ecosystem } from "./types.js";
+import { ECOSYSTEMS, type Ecosystem } from "./types.js";
 
 /**
  * Packages people have looked at and accept: internal packages, a look-alike name that really is the
@@ -29,7 +29,6 @@ export interface Allowed {
   fromProject: boolean;
 }
 
-const ECOSYSTEMS = new Set<Ecosystem>(["npm", "pypi", "cargo", "go", "rubygems", "packagist"]);
 /** A name in its registry's spelling: PyPI ignores case and -_., Packagist and Go case. */
 export const normalizeName = (ecosystem: Ecosystem | null, name: string) =>
   ecosystem === "pypi" ? name.toLowerCase().replace(/[-_.]+/g, "-") : ecosystem === "packagist" || ecosystem === "go" ? name.toLowerCase() : name;
@@ -64,7 +63,7 @@ function compile(entries: string[], source: string, fromProject: boolean, warnin
       continue;
     }
     const m = /^([a-z]+):(.+)$/.exec(entry);
-    const ecosystem = m && ECOSYSTEMS.has(m[1] as Ecosystem) ? (m[1] as Ecosystem) : null;
+    const ecosystem = m && ECOSYSTEMS.includes(m[1] as Ecosystem) ? (m[1] as Ecosystem) : null;
     const pattern = ecosystem ? m![2]! : entry;
     if (tooBroad(ecosystem, pattern)) ignored.push(`"${entry}"`);
     else rules.push({ ecosystem, pattern, source, fromProject });

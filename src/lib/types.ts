@@ -1,8 +1,8 @@
 import type { AlternativeSet } from "./replacements.js";
 
-export type Ecosystem = "npm" | "pypi" | "cargo" | "go" | "rubygems" | "packagist";
+export type Ecosystem = "npm" | "pypi" | "cargo" | "go" | "rubygems" | "packagist" | "maven";
 
-export const ECOSYSTEMS: readonly Ecosystem[] = ["npm", "pypi", "cargo", "go", "rubygems", "packagist"] as const;
+export const ECOSYSTEMS: readonly Ecosystem[] = ["npm", "pypi", "cargo", "go", "rubygems", "packagist", "maven"] as const;
 
 /** Human-readable names, used in reports and the site. */
 export const ECOSYSTEM_LABEL: Record<Ecosystem, string> = {
@@ -12,6 +12,7 @@ export const ECOSYSTEM_LABEL: Record<Ecosystem, string> = {
   go: "Go",
   rubygems: "RubyGems",
   packagist: "Packagist",
+  maven: "Maven",
 };
 
 /** A resolved package found in a project's lockfile. */

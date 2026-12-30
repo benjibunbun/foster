@@ -31,7 +31,8 @@ export type LockfileKind =
   | "cargo-lock"
   | "go-mod"
   | "gemfile-lock"
-  | "composer-lock";
+  | "composer-lock"
+  | "gradle-lock";
 
 export interface LockfileInfo {
   file: string;
@@ -55,6 +56,9 @@ const CANDIDATES: LockfileInfo[] = [
   { file: "go.mod", kind: "go-mod", ecosystem: "go" },
   { file: "Gemfile.lock", kind: "gemfile-lock", ecosystem: "rubygems" },
   { file: "composer.lock", kind: "composer-lock", ecosystem: "packagist" },
+  { file: "gradle.lockfile", kind: "gradle-lock", ecosystem: "maven" },
+  { file: "buildscript-gradle.lockfile", kind: "gradle-lock", ecosystem: "maven" },
+  { file: "settings-gradle.lockfile", kind: "gradle-lock", ecosystem: "maven" },
 ];
 
 export function detectLockfiles(dir: string): LockfileInfo[] {
@@ -217,6 +221,9 @@ export function readDependencies(dir: string, lock: LockfileInfo, textOverride?:
       direct = directComposerNames(dir);
       graph = composerLockGraph(text);
       break;
+    case "gradle-lock":
+      pairs = parseGradleLock(text);
+      break;
   }
   const ecosystem = lock.ecosystem;
   const norm = (name: string) => (ecosystem === "pypi" ? normalizePyName(name) : name);
@@ -242,6 +249,11 @@ export function readDependencies(dir: string, lock: LockfileInfo, textOverride?:
       };
     }),
   );
+}
+
+/** Gradle's lockfiles: "group:artifact:version=configurations" per line. */
+function parseGradleLock(text: string): [string, string][] {
+  return [...text.matchAll(/^([^\s#:=]+:[^\s:=]+):([^\s:=]+)=/gm)].map((m) => [m[1]!, m[2]!]);
 }
 
 const GIT_SOURCE = /^(git[+:@]|ssh:|github:|gitlab:|bitbucket:)|^https?:\/\/[^"\s]+\.git(#|\?|$)|codeload\.github\.com/i;

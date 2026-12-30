@@ -1,5 +1,6 @@
-import { fetchJson } from "./http.js";
+import { fetchJson, HttpError } from "./http.js";
 import type { Ecosystem } from "./types.js";
+import { compareVersions, newestMavenRelease } from "./versions.js";
 
 const BASE = "https://packages.ecosyste.ms/api/v1";
 
@@ -10,6 +11,7 @@ const REGISTRY: Record<Ecosystem, string> = {
   go: "proxy.golang.org",
   rubygems: "rubygems.org",
   packagist: "packagist.org",
+  maven: "repo1.maven.org",
 };
 
 /** The subset of the ecosyste.ms package record that Foster relies on. */
@@ -27,6 +29,8 @@ export interface RawAdvisory {
   classification?: string | null;
   withdrawn_at?: string | null;
   identifiers?: string[];
+  /** Where ecosyste.ms got it: "github" or "osv". */
+  source_kind?: string | null;
   packages?: RawAdvisoryPackage[];
 }
 
@@ -72,6 +76,7 @@ export function getPackage(ecosystem: Ecosystem, name: string): Promise<RawPacka
   let p = packageCache.get(url);
   if (!p) {
     p = fetchJson<RawPackage>(url);
+    if (ecosystem === "maven") p = p.then(withCentralLatest);
     // a failure (404, timeout) is not cached, so a retry can still succeed
     p.catch(() => packageCache.delete(url));
     packageCache.set(url, p);
@@ -91,9 +96,85 @@ const PURL_TYPE: Partial<Record<Ecosystem, string>> = { go: "golang", rubygems: 
 export async function getPackages(ecosystem: Ecosystem, names: string[]): Promise<RawPackage[]> {
   const out: RawPackage[] = [];
   for (let i = 0; i < names.length; i += 100) {
-    const purls = names.slice(i, i + 100).map((n) => `pkg:${PURL_TYPE[ecosystem] ?? ecosystem}/${n.replace(/^@/, "%40")}`);
+    const purls = names.slice(i, i + 100).map((n) => `pkg:${PURL_TYPE[ecosystem] ?? ecosystem}/${(ecosystem === "maven" ? n.replace(":", "/") : n).replace(/^@/, "%40")}`);
     const found = await fetchJson<RawPackage[]>(`${BASE}/packages/bulk_lookup`, { method: "POST", body: { purls }, timeoutMs: 120_000, retries: 4 });
     out.push(...found.filter((p) => p.registry?.name === REGISTRY[ecosystem]));
   }
   return out;
+}
+
+/** Where Maven Central keeps a "group:artifact". */
+export const mavenCentral = (name: string) => {
+  const [group = "", artifact = ""] = name.split(":");
+  return `https://repo1.maven.org/maven2/${group.split(".").map(encodeURIComponent).join("/")}/${encodeURIComponent(artifact)}`;
+};
+
+export const mavenPom = (name: string, version: string) => `${mavenCentral(name)}/${encodeURIComponent(version)}/${encodeURIComponent(name.split(":")[1] ?? "")}-${encodeURIComponent(version)}.pom`;
+
+let misses = 0;
+let lastMiss = 0;
+
+/** Ask Maven Central. A network that drops its packets costs 20 seconds each time: after five failures in a row it is left alone for a minute. */
+async function askCentral(url: string): Promise<string> {
+  if (misses >= 5 && Date.now() - lastMiss < 60_000) throw new Error("Maven Central does not answer");
+  try {
+    const body = await fetchJson<string>(url, { text: true, timeoutMs: 10_000, retries: 1 });
+    misses = 0;
+    return body;
+  } catch (err) {
+    if (err instanceof HttpError && err.status === 404) misses = 0;
+    else {
+      misses++;
+      lastMiss = Date.now();
+    }
+    throw err;
+  }
+}
+
+/** Is this release on Maven Central? Its list of releases misses a few old ones (xwork 1.2.3). */
+export const onMavenCentral = (name: string, version: string): Promise<boolean> => askCentral(mavenPom(name, version)).then(() => true, () => false);
+
+export interface MavenReleases {
+  /** Ascending. */
+  versions: string[];
+  /** When the newest upload happened. */
+  updated: string | null;
+}
+
+/** An upload named after its build time (dom4j 20040902.021138): it sorts above every real release, for good. */
+const BUILD_STAMP = /^(19|20)\d{6}([.-]|$)/;
+
+const centralCache = new Map<string, Promise<MavenReleases | null>>();
+
+/** Every release of a Java package, from Maven Central itself; null when it is not there (Google's repository, a company's own). */
+export function mavenReleases(name: string): Promise<MavenReleases | null> {
+  let p = centralCache.get(name);
+  if (!p) {
+    p = askCentral(`${mavenCentral(name)}/maven-metadata.xml`).then(
+      (xml) => {
+        const all = [...xml.matchAll(/<version>\s*([^<\s]+)\s*<\/version>/g)].map((m) => m[1]!);
+        if (!all.length) throw new Error(`no releases in Maven Central's answer for ${name}`); // a proxy's sign-in page
+        const named = all.filter((v) => !BUILD_STAMP.test(v));
+        // org.json:json has only ever used dates
+        const versions = (named.length * 2 >= all.length ? named : all).sort((a, b) => compareVersions(a, b, "maven"));
+        const at = /<lastUpdated>(\d{4})(\d\d)(\d\d)/.exec(xml);
+        return { versions, updated: at ? `${at[1]}-${at[2]}-${at[3]}T00:00:00.000Z` : null };
+      },
+      (err) => {
+        if (err instanceof HttpError && err.status === 404) return null;
+        throw err;
+      },
+    );
+    p.catch(() => centralCache.delete(name));
+    centralCache.set(name, p);
+  }
+  return p;
+}
+
+/** ecosyste.ms can name an old build stamp as the newest release of a Java package, or lag behind: take Maven Central's word. */
+export async function withCentralLatest(pkg: RawPackage): Promise<RawPackage> {
+  const central = await mavenReleases(pkg.name).catch(() => null);
+  const newest = central && newestMavenRelease(central.versions);
+  if (!newest || newest === pkg.latest_release_number) return pkg;
+  return { ...pkg, latest_release_number: newest, latest_release_published_at: central.updated ?? pkg.latest_release_published_at };
 }

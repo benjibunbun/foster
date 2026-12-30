@@ -21,12 +21,14 @@ describe("SBOM", () => {
     expect(sbom.dependencies.map((d) => `${d.ecosystem}:${d.name}@${d.version}`).sort()).toEqual([
       "cargo:time@0.1.43",
       "go:github.com/dgrijalva/jwt-go@v3.2.0+incompatible",
+      "maven:org.apache.logging.log4j:log4j-core@2.14.1",
       "npm:@babel/core@7.24.0",
       "npm:ip@2.0.1",
       "pypi:requests@2.31.0",
       "rubygems:rack@2.2.8",
     ]);
-    expect(sbom.skipped).toEqual({ maven: 1 });
+    expect(sbom.skipped).toEqual({ nuget: 1 });
+    expect(sbom.unversioned).toEqual({ maven: 1, npm: 1 });
   });
 
   it("reads SPDX purl external references", () => {
@@ -40,8 +42,8 @@ describe("SBOM", () => {
     const fixtures = join(__dirname, "fixtures");
     const result = await scanSbom(fx("bom.cdx.json"), { offline: true, registryFile: join(fixtures, "registry.json"), indexFile: join(fixtures, "index.json") });
     expect(result.lockfiles).toEqual(["bom.cdx.json"]);
-    expect(result.dependencyCount).toBe(6);
-    expect(result.warnings.join(" ")).toMatch(/1 maven/);
+    expect(result.dependencyCount).toBe(7);
+    expect(result.warnings.join(" ")).toMatch(/1 nuget/);
     expect(result.findings.find((f) => f.dependency.name === "ip")?.kind).toBe("orphaned-vulnerable");
   });
 

@@ -15,7 +15,7 @@ Then find the dependencies nobody maintains anymore, and the fixes that exist fo
 
 Foster checks every package a command would install *before* it runs, and scans the dependencies you
 already have. Open source, no account or API key, six ecosystems: npm, PyPI, Cargo, Go, RubyGems and
-Packagist.
+Packagist. Scans cover a seventh, Maven (Java).
 
 **Works in the coding agent you already use.** One [Agent Skill](https://agentskills.io) teaches Claude Code,
 Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode, Hermes, Windsurf and 20+ other agents to check every
@@ -334,7 +334,7 @@ Orphan Index ─────► foster-oss scan ─────► patch registr
 
 ### CLI
 
-Node 20+. Reads lockfiles from six ecosystems:
+Node 20+. Reads lockfiles from seven ecosystems:
 
 | Ecosystem | Files |
 |---|---|
@@ -344,6 +344,21 @@ Node 20+. Reads lockfiles from six ecosystems:
 | Go | `go.mod` (including `replace` directives) |
 | RubyGems | `Gemfile.lock` |
 | Packagist | `composer.lock` |
+| Maven (Java) | `gradle.lockfile`, and SBOMs (below) |
+
+**Java projects without a `gradle.lockfile`** need one extra step. A `pom.xml` or `build.gradle` does not list the
+versions that end up installed, so Foster does not guess from it. Let Maven write them down, then scan that:
+
+```bash
+mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom
+npx foster-oss@latest scan --sbom target/bom.json
+```
+
+For Gradle, turn on [dependency locking](https://docs.gradle.org/current/userguide/dependency_locking.html) or use its
+[CycloneDX plugin](https://github.com/CycloneDX/cyclonedx-gradle-plugin). "Fixed in" names a release that is on
+Maven Central; for a package that is not there (Google's repository, Jenkins plugins) it is the version the advisory
+names. `guard` does not check `mvn` or `gradle` commands, and `gradle.lockfile` does not say which
+package brought in another, so every package in it counts as direct.
 
 | Command | What it does |
 |---|---|
@@ -353,7 +368,7 @@ Node 20+. Reads lockfiles from six ecosystems:
 | `foster-oss scan --sbom <file>` | Same, from a CycloneDX or SPDX JSON SBOM (any tool that emits one) |
 | `foster-oss fund [dir]` | At-risk dependencies you rely on, ranked, with their maintainers' sponsorship links (GitHub Sponsors, Open Collective, Tidelift, …), the few people who cover most of them, and where to help when there is no link |
 | `foster-oss fix [dir]` | Point dependencies at published drop-in patches. `--dry-run`, `--force` |
-| `foster-oss check <name[@version]>` | Maintenance status, reach, unfixed advisories, patches and replacements for one package. Exits 1 when the package is known malware, does not exist, or the version does not exist. `--ecosystem pypi\|cargo\|go\|rubygems\|packagist` |
+| `foster-oss check <name[@version]>` | Maintenance status, reach, unfixed advisories, patches and replacements for one package. Exits 1 when the package is known malware, does not exist, or the version does not exist. `--ecosystem pypi\|cargo\|go\|rubygems\|packagist\|maven` |
 | `foster-oss mcp` | Start the MCP server for AI agents |
 
 What the findings mean:
@@ -395,7 +410,7 @@ maintains will never move to a fixed version of what it pulls in, so Foster says
 Findings also name **maintained replacements** (`consider: fetch (built in), ofetch, ky`): for npm from
 the e18e community's [module-replacements](https://github.com/e18e/module-replacements) dataset, and for
 every ecosystem from Foster's reviewed list in [`registry/alternatives.json`](registry/alternatives.json)
-(e.g. `jwt-go` → `golang-jwt/jwt/v5`, `failure` → `anyhow`/`thiserror`, `phpexcel` → `phpspreadsheet`).
+(e.g. `jwt-go` → `golang-jwt/jwt/v5`, `failure` → `anyhow`/`thiserror`, `phpexcel` → `phpspreadsheet`, `log4j:log4j` → `log4j-core`).
 
 **Accept a finding you have looked at**, so CI stays green, in the `.foster.json` of the scanned folder or the
 nearest one above it (not `~/.foster.json`):
@@ -471,7 +486,7 @@ public source, the original license kept, and a regression test for each advisor
 ## Contributing
 
 New here? Pick a [good first issue](https://github.com/foster-oss/foster/labels/good%20first%20issue)
-or something marked [help wanted](https://github.com/foster-oss/foster/labels/help%20wanted): Maven and
+or something marked [help wanted](https://github.com/foster-oss/foster/labels/help%20wanted):
 NuGet support, translations of the site, replacement suggestions, and more. Start with
 [CONTRIBUTING.md](CONTRIBUTING.md).
 

@@ -5,17 +5,19 @@
 //   data/stats.json        headline numbers
 //   site/                  static website (index.html + data copy)
 //
-// Usage: npm run build && node index/build.mjs [--ecosystems npm,pypi,cargo,go,rubygems,packagist] [--max-pages N] [--from-cache]
+// Usage: npm run build && node index/build.mjs [--ecosystems npm,pypi,cargo,go,rubygems,packagist,maven] [--max-pages N] [--from-cache]
 import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { getPackages, listCriticalPage, toOrphanRecord } from "../dist/index.js";
+import { withCentralLatest } from "../dist/lib/ecosystems.js";
+import { mapLimit } from "../dist/lib/http.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { values } = parseArgs({
   options: {
-    ecosystems: { type: "string", default: "npm,pypi,cargo,go,rubygems,packagist" },
+    ecosystems: { type: "string", default: "npm,pypi,cargo,go,rubygems,packagist,maven" },
     "max-pages": { type: "string", default: "500" },
     "from-cache": { type: "boolean", default: false },
     "per-page": { type: "string", default: "100" },
@@ -67,6 +69,7 @@ for (const eco of ecosystems) {
             }
           : null,
       }));
+      if (eco === "maven") slim = await mapLimit(slim, 8, withCentralLatest);
       writeFileSync(cacheFile, JSON.stringify(slim));
     }
     if (slim.length === 0) break;
@@ -124,10 +127,11 @@ writeFileSync(join(dataDir, "orphans.min.json"), JSON.stringify({ ...meta, recor
 writeFileSync(join(dataDir, "orphans.csv"), toCsv(unique));
 // Names people rely on, for look-alike (typosquat) detection in foster-oss guard. A name that leaves the
 // critical set stays on the list: people still install django, and squatters still imitate it.
+// No Java names: guard does not read mvn or gradle commands.
 const popularPath = join(dataDir, "popular.json");
 const listed = existsSync(popularPath) ? JSON.parse(readFileSync(popularPath, "utf8")).packages : {};
 const popular = {};
-for (const r of unique) if ((r.dependentRepos ?? 0) >= 1000) (popular[r.ecosystem] ??= []).push([r.name, r.dependentRepos]);
+for (const r of unique) if ((r.dependentRepos ?? 0) >= 1000 && r.ecosystem !== "maven") (popular[r.ecosystem] ??= []).push([r.name, r.dependentRepos]);
 for (const [eco, list] of Object.entries(listed)) {
   const current = new Set((popular[eco] ??= []).map(([name]) => name));
   const left = list.filter(([name]) => !current.has(name));

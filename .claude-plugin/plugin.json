@@ -29,6 +29,7 @@
       "proxy.golang.org",
       "rubygems.org",
       "repo.packagist.org",
+      "repo1.maven.org",
       "raw.githubusercontent.com"
     ]
   }

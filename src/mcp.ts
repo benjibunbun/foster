@@ -1,11 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { checkPackage, malwareNotice, versionExists } from "./lib/check.js";
+import { checkPackage, malwareNotice, notFoundHint, versionExists } from "./lib/check.js";
 import { loadRegistry } from "./lib/data.js";
 import { fosterVersion } from "./lib/http.js";
 import { formatMarkdown, formatRecord } from "./lib/report.js";
 import { scanProject } from "./lib/scan.js";
+import { ECOSYSTEMS, type Ecosystem } from "./lib/types.js";
 import { guardWithin } from "./lib/guard.js";
 import { formatFund, fundProject } from "./lib/fund.js";
 import { describeAlternatives } from "./lib/replacements.js";
@@ -23,18 +24,18 @@ export function createMcpServer(): McpServer {
     {
       title: "Check a package before depending on it",
       description:
-        "Check whether a package (npm, PyPI, Cargo, Go, RubyGems or Packagist) is still maintained, whether it has vulnerabilities with no fix, " +
+        "Check whether a package (npm, PyPI, Cargo, Go, RubyGems, Packagist or Maven) is still maintained, whether it has vulnerabilities with no fix, " +
         "and whether a published drop-in security patch exists (from Foster or providers like Keep LTS). Call this before adding a new dependency.",
       inputSchema: {
-        name: z.string().min(1).max(214).describe("Package name, e.g. 'ip' or '@scope/name'"),
+        name: z.string().min(1).max(214).describe("Package name, e.g. 'ip', '@scope/name', or 'group:artifact' for Maven"),
         version: z.string().optional().describe("Exact version to check, e.g. '2.0.1'"),
-        ecosystem: z.enum(["npm", "pypi", "cargo", "go", "rubygems", "packagist"]).default("npm"),
+        ecosystem: z.enum(ECOSYSTEMS as [Ecosystem, ...Ecosystem[]]).default("npm"),
       },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     async ({ name, version, ecosystem }) => {
       const r = await checkPackage(ecosystem, name, version);
-      if (r.notFound) return text(`${name} was not found on ${ecosystem}. Check the spelling: it may be a hallucinated or typosquatted name.`);
+      if (r.notFound) return text(`${name} was not found on ${ecosystem}. Check the spelling: it may be a hallucinated or typosquatted name.${notFoundHint(ecosystem, name)}`);
       const parts: string[] = [];
       const malware = await malwareNotice(ecosystem, name, version, r.findings);
       if (version && (await versionExists(ecosystem, name, version)) === false) parts.push(`VERSION NOT FOUND: ${name}@${version} does not exist on ${ecosystem}. Check the version before adding it.`);
@@ -43,7 +44,8 @@ export function createMcpServer(): McpServer {
       if (r.record) parts.push(formatRecord(r.record));
       for (const f of r.findings) parts.push(f.message);
       if (version && r.findings.length === 0) parts.push(`${name}@${version}: no known vulnerabilities.`);
-      if (r.alternatives) parts.push(`Maintained alternatives: ${describeAlternatives(r.alternatives)}`);
+      if (r.alternatives) parts.push(`Consider instead: ${describeAlternatives(r.alternatives)}`);
+      for (const w of r.warnings ?? []) parts.push(`Warning: ${w}`);
       if (r.record && (r.record.status === "dead" || r.record.status === "dormant"))
         parts.push("Advice: prefer a maintained alternative for new code; if you must use it, pin the version and watch for advisories.");
       return text(parts.join("\n\n"));
@@ -55,7 +57,7 @@ export function createMcpServer(): McpServer {
     {
       title: "Scan a project for orphaned dependencies",
       description:
-        "Scan the lockfiles in a directory (npm, pnpm, yarn, uv, poetry, pipenv, requirements.txt, Cargo.lock, go.mod, Gemfile.lock, composer.lock) " +
+        "Scan the lockfiles in a directory (npm, pnpm, yarn, uv, poetry, pipenv, requirements.txt, Cargo.lock, go.mod, Gemfile.lock, composer.lock, gradle.lockfile) " +
         "and report dependencies that are unmaintained, vulnerable with no fix, or have a drop-in security patch.",
       inputSchema: {
         path: z.string().describe("Absolute path of the project directory"),

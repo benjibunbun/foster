@@ -2,7 +2,7 @@
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve as resolvePath } from "node:path";
 import { parseArgs } from "node:util";
-import { checkPackage, malwareNotice, parseSpec, versionExists } from "./lib/check.js";
+import { checkPackage, malwareNotice, notFoundHint, parseSpec, versionExists } from "./lib/check.js";
 import { applyFixes, installCommand } from "./lib/fix.js";
 import { fosterVersion } from "./lib/http.js";
 import { formatFix, formatMarkdown, formatRecord, formatSarif, formatText, ignoredLines } from "./lib/report.js";
@@ -59,7 +59,7 @@ Options:
   --force                Replace existing overrides for the same package (fix)
   --strict               guard: exit 1 on ask too (default: ask exits 10)
   -q, --quiet            guard: print nothing when the install is allowed
-  --ecosystem <name>     Ecosystem for check: npm, pypi, cargo, go, rubygems, packagist (default: npm)
+  --ecosystem <name>     Ecosystem for check: npm, pypi, cargo, go, rubygems, packagist, maven (default: npm)
   -v, --version          Print version
   -h, --help             Show this help
 
@@ -189,7 +189,7 @@ async function main(argv: string[]): Promise<number> {
       if (!arg) throw new UsageError("check needs a package name, e.g. foster-oss check ip@2.0.1");
       const ecosystem = values.ecosystem as Ecosystem;
       if (!ECOSYSTEMS.includes(ecosystem)) throw new UsageError(`--ecosystem must be one of ${ECOSYSTEMS.join(", ")}`);
-      const { name, version } = parseSpec(arg);
+      const { name, version } = parseSpec(arg, ecosystem);
       const result = await checkPackage(ecosystem, name, version, { includeStaged: values["include-staged"] });
       const [malware, exists] = result.notFound ? [null, null] : await Promise.all([malwareNotice(ecosystem, name, version, result.findings), version ? versionExists(ecosystem, name, version) : Promise.resolve(null)]);
       const versionMissing = exists === false;
@@ -200,7 +200,7 @@ async function main(argv: string[]): Promise<number> {
         return code;
       }
       if (result.notFound) {
-        console.log(`${name} was not found on ${ecosystem}.${impersonatesFoster(ecosystem, name) ? ` Did you mean ${FOSTER_PACKAGE} (Foster itself, on npm)?` : ""}`);
+        console.log(`${name} was not found on ${ecosystem}.${impersonatesFoster(ecosystem, name) ? ` Did you mean ${FOSTER_PACKAGE} (Foster itself, on npm)?` : ""}${notFoundHint(ecosystem, name)}`);
         return 1;
       }
       if (versionMissing) console.log(`VERSION NOT FOUND: ${name}@${version} does not exist on ${ecosystem}. Check the version before adding it.\n`);
@@ -210,8 +210,9 @@ async function main(argv: string[]): Promise<number> {
       for (const f of result.findings) console.log(`\n${f.message}`);
       if (version && !versionMissing && result.findings.length === 0) console.log(`
 ${name}@${version}: no known vulnerabilities.`);
-      if (result.alternatives && result.record && result.record.status !== "active") console.log(`
-Maintained alternatives: ${describeAlternatives(result.alternatives)}`);
+      if (result.alternatives && result.record && (result.record.status !== "active" || result.record.unpatchedAdvisories.length)) console.log(`
+Consider instead: ${describeAlternatives(result.alternatives)}`);
+      for (const w of result.warnings ?? []) console.log(`\nwarning: ${w}`);
       return code;
     }
     case "guard": {

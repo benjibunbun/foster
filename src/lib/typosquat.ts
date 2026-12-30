@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { mavenCentral } from "./ecosystems.js";
 import { fetchJson, HttpError, userAgent } from "./http.js";
 import type { Ecosystem } from "./types.js";
 
@@ -285,10 +286,11 @@ export async function existsOnRegistry(ecosystem: Ecosystem, name: string): Prom
     go: `https://proxy.golang.org/${name.replace(/[A-Z]/g, (c) => `!${c.toLowerCase()}`)}/@v/list`,
     rubygems: `https://rubygems.org/api/v1/gems/${enc(name)}.json`,
     packagist: `https://repo.packagist.org/p2/${name.toLowerCase()}.json`,
+    maven: `${mavenCentral(name)}/maven-metadata.xml`,
   };
   try {
-    if (ecosystem === "go") {
-      const res = await fetch(url.go, { headers: { "User-Agent": userAgent() }, signal: AbortSignal.timeout(10_000) });
+    if (ecosystem === "go" || ecosystem === "maven") {
+      const res = await fetch(url[ecosystem], { headers: { "User-Agent": userAgent() }, signal: AbortSignal.timeout(10_000) });
       if (res.status === 404 || res.status === 410) return false;
       return res.ok ? true : null;
     }

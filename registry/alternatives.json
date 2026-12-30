@@ -85,6 +85,101 @@
       "name": "mock",
       "options": [{ "name": "unittest.mock", "kind": "native", "description": "In the standard library since Python 3.3." }],
       "docs": "https://docs.python.org/3/library/unittest.mock.html"
+    },
+    {
+      "ecosystem": "maven",
+      "name": "log4j:log4j",
+      "options": [{ "name": "org.apache.logging.log4j:log4j-core", "kind": "package", "description": "Log4j 1 reached its end of life in 2015; its project says to move to Log4j 2." }],
+      "docs": "https://logging.apache.org/log4j/2.x/migrate-from-log4j1.html"
+    },
+    {
+      "ecosystem": "maven",
+      "name": "mysql:mysql-connector-java",
+      "options": [{ "name": "com.mysql:mysql-connector-j", "kind": "package", "description": "The same driver: it moved to this name." }],
+      "docs": "https://repo1.maven.org/maven2/mysql/mysql-connector-java/8.0.33/mysql-connector-java-8.0.33.pom"
+    },
+    {
+      "ecosystem": "maven",
+      "name": "org.bouncycastle:bcprov-jdk15on",
+      "options": [{ "name": "org.bouncycastle:bcprov-jdk18on", "kind": "package", "description": "The same library, built for Java 8 and later: releases after 1.70 use this name." }],
+      "docs": "https://www.bouncycastle.org/download/bouncy-castle-java/"
+    },
+    {
+      "ecosystem": "maven",
+      "name": "org.bouncycastle:bcpkix-jdk15on",
+      "options": [{ "name": "org.bouncycastle:bcpkix-jdk18on", "kind": "package", "description": "The same library, built for Java 8 and later: releases after 1.70 use this name." }],
+      "docs": "https://www.bouncycastle.org/download/bouncy-castle-java/"
+    },
+    {
+      "ecosystem": "maven",
+      "name": "org.bouncycastle:bcprov-jdk16",
+      "options": [{ "name": "org.bouncycastle:bcprov-jdk18on", "kind": "package", "description": "The same library, built for Java 8 and later." }],
+      "docs": "https://www.bouncycastle.org/download/bouncy-castle-java/"
+    },
+    {
+      "ecosystem": "maven",
+      "name": "commons-lang:commons-lang",
+      "options": [{ "name": "org.apache.commons:commons-lang3", "kind": "package", "description": "Commons Lang 3, under a new name and package." }],
+      "docs": "https://commons.apache.org/proper/commons-lang/"
+    },
+    {
+      "ecosystem": "maven",
+      "name": "commons-collections:commons-collections",
+      "options": [{ "name": "org.apache.commons:commons-collections4", "kind": "package", "description": "Commons Collections 4, under a new name and package." }],
+      "docs": "https://commons.apache.org/proper/commons-collections/"
+    },
+    {
+      "ecosystem": "maven",
+      "name": "commons-configuration:commons-configuration",
+      "options": [{ "name": "org.apache.commons:commons-configuration2", "kind": "package", "description": "Commons Configuration 2, under a new name and package." }],
+      "docs": "https://commons.apache.org/proper/commons-configuration/"
+    },
+    {
+      "ecosystem": "maven",
+      "name": "commons-httpclient:commons-httpclient",
+      "options": [{ "name": "org.apache.httpcomponents.client5:httpclient5", "kind": "package", "description": "Its project reached its end of life and names Apache HttpComponents as the replacement." }],
+      "docs": "https://hc.apache.org/httpclient-legacy/index.html"
+    },
+    {
+      "ecosystem": "maven",
+      "name": "org.apache.commons:commons-io",
+      "options": [{ "name": "commons-io:commons-io", "kind": "package", "description": "The same library: this name was a mistake of one release and points there." }]
+    },
+    {
+      "ecosystem": "maven",
+      "name": "org.codehaus.jackson:jackson-mapper-asl",
+      "options": [{ "name": "com.fasterxml.jackson.core:jackson-databind", "kind": "package", "description": "Jackson 2, under a new name and package." }],
+      "docs": "https://github.com/FasterXML/jackson"
+    },
+    {
+      "ecosystem": "maven",
+      "name": "org.apache.velocity:velocity",
+      "options": [{ "name": "org.apache.velocity:velocity-engine-core", "kind": "package", "description": "Velocity 2, under a new name." }],
+      "docs": "https://velocity.apache.org/engine/2.4/upgrading.html"
+    },
+    {
+      "ecosystem": "maven",
+      "name": "dom4j:dom4j",
+      "options": [{ "name": "org.dom4j:dom4j", "kind": "package", "description": "The same library: releases after 1.6.1 use this name." }],
+      "docs": "https://github.com/dom4j/dom4j"
+    },
+    {
+      "ecosystem": "maven",
+      "name": "org.jdom:jdom",
+      "options": [{ "name": "org.jdom:jdom2", "kind": "package", "description": "JDOM 2, under a new name and package." }],
+      "docs": "https://github.com/hunterhacker/jdom/wiki/JDOM2-A-Primer"
+    },
+    {
+      "ecosystem": "maven",
+      "name": "net.sourceforge.htmlunit:htmlunit",
+      "options": [{ "name": "org.htmlunit:htmlunit", "kind": "package", "description": "The same library: releases after 2.70 use this name." }],
+      "docs": "https://www.htmlunit.org/migration.html"
+    },
+    {
+      "ecosystem": "maven",
+      "name": "io.netty:netty",
+      "options": [{ "name": "io.netty:netty-all", "kind": "package", "description": "Netty 4, split into modules; this one has them all." }],
+      "docs": "https://netty.io/wiki/new-and-noteworthy-in-4.0.html"
     }
   ]
 }

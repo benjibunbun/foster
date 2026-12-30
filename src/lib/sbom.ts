@@ -16,23 +16,26 @@ const PURL_TYPE: Record<string, Ecosystem> = {
   golang: "go",
   gem: "rubygems",
   composer: "packagist",
+  maven: "maven",
 };
 
 export interface SbomRead {
   format: "cyclonedx" | "spdx";
   dependencies: Dependency[];
-  /** purl types Foster does not cover yet (e.g. maven, nuget), with counts. */
+  /** purl types Foster does not cover yet (e.g. nuget), with counts. */
   skipped: Record<string, number>;
+  /** Packages of a covered type that the SBOM lists without a version, with counts: GitHub's does for most Java ones. */
+  unversioned: Record<string, number>;
 }
 
-/** Parse a purl such as pkg:npm/%40scope/name@1.2.3 or pkg:golang/github.com/a/b@v1.0.0. */
+/** Parse a purl such as pkg:npm/%40scope/name@1.2.3 or pkg:golang/github.com/a/b@v1.0.0. Java names come out as group:artifact. */
 export function parsePurl(purl: string): { type: string; name: string; version?: string } | null {
   // The name may start with an unencoded npm scope ("pkg:npm/@babel/core@7.22.5").
   const m = purl.match(/^pkg:([a-zA-Z0-9.+-]+)\/(@?[^@?#]+)(?:@([^?#]+))?/);
   if (!m?.[1] || !m[2]) return null;
   try {
     const type = m[1].toLowerCase();
-    const name = m[2].split("/").map(decodeURIComponent).join("/");
+    const name = m[2].split("/").map(decodeURIComponent).join(type === "maven" ? ":" : "/");
     const version = m[3] ? decodeURIComponent(m[3]) : undefined;
     return { type, name, version };
   } catch {
@@ -89,6 +92,7 @@ export function readSbom(path: string): SbomRead {
 
   const dependencies: Dependency[] = [];
   const skipped: Record<string, number> = {};
+  const unversioned: Record<string, number> = {};
   const seen = new Set<string>();
   for (const purl of purls) {
     const p = parsePurl(purl);
@@ -96,8 +100,11 @@ export function readSbom(path: string): SbomRead {
       skipped["unreadable purl"] = (skipped["unreadable purl"] ?? 0) + 1;
       continue;
     }
-    if (!p.version) continue;
     const ecosystem = PURL_TYPE[p.type];
+    if (!p.version) {
+      if (ecosystem) unversioned[ecosystem] = (unversioned[ecosystem] ?? 0) + 1;
+      continue;
+    }
     if (!ecosystem) {
       skipped[p.type] = (skipped[p.type] ?? 0) + 1;
       continue;
@@ -109,7 +116,7 @@ export function readSbom(path: string): SbomRead {
     dependencies.push({ ecosystem, name, version: p.version, direct: true, source: path.replace(/^.*[\\/]/, "") });
   }
   markDirect(dependencies, purlOf, dependsOn, top);
-  return { format, dependencies, skipped };
+  return { format, dependencies, skipped, unversioned };
 }
 
 /** With a dependency graph and a known root, mark only the root's own dependencies as direct and name the rest's "via". */

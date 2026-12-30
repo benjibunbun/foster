@@ -1,7 +1,7 @@
 import { alternativesFor, type AlternativeSet } from "./replacements.js";
 import { toOrphanRecord } from "./classify.js";
 import { findPatch, indexKey, loadRegistry } from "./data.js";
-import { getPackage } from "./ecosystems.js";
+import { getPackage, mavenPom } from "./ecosystems.js";
 import { fetchJson, HttpError } from "./http.js";
 import { malwareReports } from "./osv.js";
 import { analyzeDependencies } from "./scan.js";
@@ -18,10 +18,14 @@ export interface CheckResult {
   notFound: boolean;
   /** Maintained replacements (npm only). */
   alternatives?: AlternativeSet;
+  /** What could not be looked up. */
+  warnings?: string[];
 }
 
-/** Parse "name", "name@1.2.3" or "@scope/name@1.2.3". */
-export function parseSpec(spec: string): { name: string; version?: string } {
+/** Parse "name", "name@1.2.3" or "@scope/name@1.2.3", and Java's "group:artifact:1.2.3". */
+export function parseSpec(spec: string, ecosystem?: Ecosystem): { name: string; version?: string } {
+  const java = ecosystem === "maven" && /^([^:@]+:[^:@]+):([^:@]+)$/.exec(spec);
+  if (java) return { name: java[1]!, version: java[2] };
   const at = spec.lastIndexOf("@");
   if (at > 0) return { name: spec.slice(0, at), version: spec.slice(at + 1) || undefined };
   return { name: spec };
@@ -39,13 +43,20 @@ export async function checkPackage(ecosystem: Ecosystem, name: string, version?:
   }
   let findings: Finding[] = [];
   let patch: PatchEntry | undefined;
+  const warnings: string[] = [];
   if (version) {
     const dep = { ecosystem, name, version, direct: true, source: "cli" };
     const records = new Map(record ? [[indexKey(ecosystem, name), record] as const] : []);
-    findings = await analyzeDependencies([dep], { includeStaged: opts.includeStaged, deep: false, records });
+    findings = await analyzeDependencies([dep], { includeStaged: opts.includeStaged, deep: false, records }, warnings);
     patch = findPatch(await loadRegistry(), dep, opts.includeStaged);
   }
-  return { ecosystem, name, version, record, findings, patch, notFound, alternatives: alternativesFor(ecosystem, name) };
+  return { ecosystem, name, version, record, findings, patch, notFound, alternatives: alternativesFor(ecosystem, name), ...(warnings.length ? { warnings } : {}) };
+}
+
+/** Why a Java package may be "not found" although it exists. */
+export function notFoundHint(ecosystem: Ecosystem, name: string): string {
+  if (ecosystem !== "maven") return "";
+  return /^[^:]+:[^:]+$/.test(name) ? " Foster looks at Maven Central only, not at Google's or a company's own repository." : " Java packages are named group:artifact, e.g. org.apache.logging.log4j:log4j-core.";
 }
 
 /**
@@ -81,11 +92,12 @@ export async function versionExists(ecosystem: Ecosystem, name: string, version:
     cargo: `https://crates.io/api/v1/crates/${e(name)}/${e(version)}`,
     rubygems: `https://rubygems.org/api/v2/rubygems/${e(name)}/versions/${e(version)}.json`,
     go: `https://proxy.golang.org/${goPath(name)}/@v/${e(version)}.info`,
+    maven: mavenPom(name, version),
   };
   const target = url[ecosystem];
   if (!target || !/^[\w.+-]+$/.test(version)) return target ? false : null;
   try {
-    await fetchJson(target, wait);
+    await fetchJson(target, { ...wait, text: true });
     return true;
   } catch (err) {
     if (err instanceof HttpError && (err.status === 404 || err.status === 410)) return false;

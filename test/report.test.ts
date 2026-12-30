@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { alternativesFor, describeAlternatives } from "../src/lib/replacements.js";
 import { formatMarkdown, formatSarif, formatText } from "../src/lib/report.js";
 import { scanProject } from "../src/lib/scan.js";
+import { ECOSYSTEMS } from "../src/lib/types.js";
 
 const fixtures = join(__dirname, "fixtures");
 const opts = { offline: true, registryFile: join(fixtures, "registry.json"), indexFile: join(fixtures, "index.json") };
@@ -25,7 +26,7 @@ describe("alternatives (e18e module-replacements)", () => {
     const { readFileSync } = await import("node:fs");
     const file = JSON.parse(readFileSync(join(__dirname, "..", "registry", "alternatives.json"), "utf8"));
     for (const a of file.alternatives) {
-      expect(["npm", "pypi", "cargo", "go", "rubygems", "packagist"]).toContain(a.ecosystem);
+      expect(ECOSYSTEMS).toContain(a.ecosystem);
       expect(a.options.length).toBeGreaterThan(0);
       for (const o of a.options) expect(["native", "package", "snippet", "remove"]).toContain(o.kind);
     }

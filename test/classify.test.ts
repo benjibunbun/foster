@@ -37,6 +37,22 @@ describe("classify", () => {
     expect(r.reasons[0]).toMatch(/archived/);
   });
 
+  it("goes by GitHub's record of an advisory, not by the copy from OSV that calls it unfixed", () => {
+    const adv = (source_kind: string, vulnerable_version_range: string, first_patched_version: string | null) => ({ title: "CBC padding oracle", source_kind, identifiers: ["GHSA-f5pg-7wfw-84q9"], packages: [{ ecosystem: "go", package_name: "thing", versions: [{ first_patched_version, vulnerable_version_range }] }] });
+    expect(unpatchedAdvisories(pkg({ advisories: [adv("osv", ">= 0", null), adv("github", "< 1.34.0", "1.34.0")] }), "go")).toEqual([]);
+    expect(unpatchedAdvisories(pkg({ advisories: [adv("osv", ">= 0", null), adv("github", ">= 0", null)] }), "go")).toHaveLength(1);
+  });
+
+  it("follows a project that moved: it still releases long after the archived repository's last push", () => {
+    const moved = (release: number, push: number, repository_url = "https://github.com/a/b") => classify(pkg({ latest_release_published_at: daysAgo(release), repository_url, repo_metadata: { archived: true, pushed_at: daysAgo(push), html_url: "https://github.com/a/b" } }), NOW).status;
+    expect(moved(90, 2000)).toBe("active");
+    expect(moved(13, 209, "https://codeberg.org/a/b")).toBe("active");
+    expect(moved(13, 209, "git+https://code.example.org/a/b.git")).toBe("active");
+    expect(moved(12, 216)).toBe("dead"); // protoc-gen-validate: archived right after that release, and the push date lags
+    expect(moved(400, 2000)).toBe("dead"); // and then stopped
+    expect(moved(90, 100)).toBe("dead"); // the release that preceded the archiving
+  });
+
   it("calls a package dead when issues pile up with no response and no activity", () => {
     const r = classify(
       pkg({
