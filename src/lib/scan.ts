@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, statSync, type Dirent } from "node:fs";
+import { existsSync, readdirSync, statSync, type Dirent } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { readSbom } from "./sbom.js";
 import { maxSeverity, toOrphanRecord } from "./classify.js";
@@ -82,49 +82,61 @@ export function projectDir(dirInput: string): string {
 const shownPath = (path: string) => path.replace(/\\/g, "/").replace(/[^\p{L}\p{N} ./@+~:_-]/gu, "?");
 
 /** Is `path` the folder `parent`, or inside it? */
-const within = (path: string, parent: string) => `${path}${sep}`.startsWith(`${parent}${sep}`);
+const within = (path: string, parent: string) => path === parent || path.startsWith(parent.endsWith(sep) ? parent : parent + sep);
 
 /**
  * Java build files whose dependencies nobody looked at, nearest to the root first. Most Java projects have no lockfile,
  * and a build file does not say which versions end up installed. With `since`, only those that changed.
  */
 function uncheckedJava(folders: string[], since?: string): string[] {
-  const lines = (text: string) => text.replace(/\r\n/g, "\n");
   const read = (f: string) => {
     try {
-      return lines(readText(f));
+      return readText(f);
     } catch {
-      return null; // unreadable: not checked either
+      return "dependencies include"; // unreadable: not checked either
     }
   };
-  // a multi-project build's own lockfile can be empty, with the dependencies in its subprojects
-  const locked = (d: string) => isFile(join(d, "gradle.lockfile")) && parseGradleLock(read(join(d, "gradle.lockfile")) ?? "").length > 0;
-  const touched = since ? changedFiles(folders[0]!, since) : null;
-  // git lists a file whose line endings alone differ
-  const changed = (f: string) => !since || !touched || (touched.some((t) => within(f, t)) && lines(lockfileAt(dirname(f), basename(f), since).text ?? "\0") !== read(f));
-  const poms = folders.filter((d) => isFile(join(d, "pom.xml")) && changed(join(d, "pom.xml")));
-  // the versions of a whole Gradle build can be in this one file
-  const catalogs = since && !folders.some(locked) ? folders.map((d) => join(d, "gradle", "libs.versions.toml")).filter((f) => isFile(f) && changed(f)) : [];
-  const files = folders.flatMap((d) => {
-    if (locked(d)) return [];
-    // a pom.xml under another one is a module of that build
-    if (isFile(join(d, "pom.xml"))) return poms.includes(d) && !poms.some((p) => p !== d && within(d, p)) ? [join(d, "pom.xml")] : [];
-    const gradle = ["build.gradle", "build.gradle.kts"].map((f) => join(d, f)).find((f) => isFile(f) && /\bdependencies\b/.test(read(f) ?? "dependencies"));
-    if (gradle) return changed(gradle) ? [gradle] : [];
-    // only the root was asked for: its subprojects hold the dependencies
-    return folders.length === 1 ? ["settings.gradle", "settings.gradle.kts"].map((f) => join(d, f)).filter((f) => isFile(f) && changed(f)).slice(0, 1) : [];
+  const first = (d: string, names: string[], what: RegExp) => names.map((n) => join(d, n)).find((f) => isFile(f) && what.test(read(f)));
+  const unread = folders.flatMap((d) => {
+    const lockfile = join(d, "gradle.lockfile");
+    const locked = isFile(lockfile);
+    if (locked && (folders.length > 1 || parseGradleLock(read(lockfile)).length)) return [];
+    if (!locked && isFile(join(d, "pom.xml"))) return [join(d, "pom.xml")];
+    const build = locked ? undefined : first(d, ["build.gradle", "build.gradle.kts"], /\bdependencies\b/);
+    // only the root was asked for: its subprojects hold the dependencies, also when its own lockfile is there but empty
+    const settings = folders.length === 1 ? first(d, ["settings.gradle", "settings.gradle.kts"], locked ? /\binclude/ : /^/) : undefined;
+    return build ?? settings ?? [];
   });
+
+  const repos = new Map<string, Set<string> | null>();
+  const changed = (f: string) => {
+    if (!since) return true;
+    let repo = dirname(f);
+    while (!existsSync(join(repo, ".git")) && dirname(repo) !== repo) repo = dirname(repo);
+    if (!repos.has(repo)) repos.set(repo, changedBuildFiles(repo, since));
+    return repos.get(repo)?.has(fileKey(f)) ?? true;
+  };
+  const files = unread.filter(changed);
+  const poms = files.filter((f) => f.endsWith("pom.xml"));
+  // the versions of a whole Gradle build can be in this one file
+  const catalogs = since ? folders.map((d) => join(d, "gradle", "libs.versions.toml")).filter((f) => isFile(f) && changed(f) && unread.some((u) => !u.endsWith("pom.xml") && within(u, dirname(dirname(f))))) : [];
   const depth = (f: string) => f.split(sep).length;
-  return [...files, ...catalogs].sort((a, b) => depth(a) - depth(b));
+  // a pom.xml under another one is a module of that build
+  return [...files.filter((f) => !poms.some((p) => p !== f && poms.includes(f) && within(f, dirname(p)))), ...catalogs].sort((a, b) => depth(a) - depth(b));
 }
 
-/** Files and folders under `dir` that differ from the git ref, new ones too; null when git cannot say. */
-function changedFiles(dir: string, ref: string): string[] | null {
-  const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28 }).toString("utf8");
+/** Git and the disk can disagree about upper and lower case, and about how an accent is written. */
+const fileKey = (path: string) => path.normalize("NFC").toLowerCase();
+
+/** The Java build files in a git repository that differ from the ref, new ones too; null when git cannot say. */
+function changedBuildFiles(repo: string, ref: string): Set<string> | null {
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28 }).toString("utf8").split("\0").filter(Boolean);
+  const files = ["--", "*pom.xml", "*.gradle", "*.gradle.kts", "*libs.versions.toml"];
   try {
-    const commit = git("rev-parse", "--verify", "--quiet", `${ref}^{commit}`).trim();
-    const names = git("diff", "--name-only", "--no-renames", "--relative", "-z", commit, "--") + git("ls-files", "--others", "--exclude-standard", "-z");
-    return names.split("\0").filter(Boolean).map((f) => join(dir, f.replace(/\/$/, "")));
+    const commit = git("rev-parse", "--verify", "--quiet", `${ref}^{commit}`).join("").trim();
+    // "added, deleted, name" per file: none and none when only the line endings differ
+    const edited = git("diff", "--numstat", "--ignore-cr-at-eol", "--no-renames", "-z", commit, ...files).filter((l) => !l.startsWith("0\t0\t")).map((l) => l.replace(/^\S+\t\S+\t/, ""));
+    return new Set([...edited, ...git("ls-files", "--others", "--exclude-standard", "-z", ...files)].map((f) => fileKey(join(repo, f))));
   } catch {
     return null;
   }
@@ -173,7 +185,9 @@ export async function scanProject(dirInput: string, opts: ScanOptions = {}): Pro
     const bom = build && shownPath(relative(process.cwd(), join(build, "target", "bom.json")));
     const how = build
       ? `run \`mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom\`${folder && ` in \`${folder}\``}, then \`foster-oss scan --sbom ${/ /.test(bom!) ? `"${bom}"` : bom}\``
-      : "turn on Gradle's dependency locking (gradle.lockfile), or write an SBOM with the CycloneDX plugin and use `foster-oss scan --sbom <file>`";
+      : basename(java[0]!).startsWith("settings.gradle")
+        ? "use --recursive: the dependencies are in its subprojects"
+        : "turn on Gradle's dependency locking (gradle.lockfile), or write an SBOM with the CycloneDX plugin and use `foster-oss scan --sbom <file>`";
     warnings.push(`Java dependencies were not checked: ${shown.join(", ")}${java.length > 3 ? ` and ${java.length - 3} more` : ""} ${java.length === 1 ? "does" : "do"} not list the versions that get installed. To check them, ${how}`);
   }
   // The same package version used by several sub-projects is reported once (first lockfile wins).

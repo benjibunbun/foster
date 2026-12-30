@@ -88,8 +88,15 @@ describe("Gradle lockfiles", () => {
     writeFileSync(join(dir, "settings.gradle"), "include 'app'\n");
     writeFileSync(join(dir, "gradle.lockfile"), "# comment\nempty=\n");
     const r = await scanProject(dir, offline);
-    expect(r.warnings.join(" ")).toMatch(/Java dependencies were not checked: `settings\.gradle`/);
+    expect(r.warnings.join(" ")).toMatch(/Java dependencies were not checked: `settings\.gradle` .*use --recursive/);
     for (const text of [formatText(r), formatMarkdown(r)]) expect(text).toMatch(/Nothing was checked/);
+    // a module without dependencies has an empty lockfile too
+    mkdirSync(join(dir, "app"));
+    for (const d of ["", "app"]) writeFileSync(join(dir, d, "build.gradle"), "dependencies { }\n");
+    writeFileSync(join(dir, "app", "gradle.lockfile"), "a:b:1=x\n");
+    expect((await scanProject(dir, { ...offline, recursive: true })).warnings.join(" ")).not.toMatch(/Java/);
+    writeFileSync(join(dir, "settings.gradle"), "rootProject.name = 'x'\n");
+    expect((await scanProject(dir, offline)).warnings.join(" ")).not.toMatch(/Java/);
   });
 
   it("does not repeat the Java warning on a pull request that changes no build file", async () => {
@@ -115,6 +122,8 @@ describe("Gradle lockfiles", () => {
     for (const f of ["pom.xml", "service/pom.xml", "other/pom.xml"]) put(f, "<project/>\n");
     put("app/build.gradle", "dependencies { }\n");
     put("app/gradle/libs.versions.toml", "[versions]\n");
+    for (const f of ["locked/build.gradle", "locked/gradle/libs.versions.toml"]) put(f, "dependencies = 1\n");
+    put("locked/gradle.lockfile", "a:b:1=x\n");
     put("requirements.txt", "flask==2.0.1\n");
     git("add", ".");
     git("commit", "-qm", "x");
@@ -131,6 +140,19 @@ describe("Gradle lockfiles", () => {
     put("app/gradle/libs.versions.toml", "[versions]\n");
     put("new/build.gradle", "dependencies { }\n"); // not added to git yet
     expect(await scan()).toMatch(/not checked: `new\/build\.gradle`/);
+    git("add", ".");
+    git("commit", "-qm", "y");
+    put("locked/gradle/libs.versions.toml", "[versions]\n"); // its lockfile says what gets installed
+    expect(await scan()).toMatch(/No dependency changes\. ✅/);
+    // another repository inside: compared with its own history
+    const inner = join(dir, "new", "inner");
+    put("new/inner/pom.xml", "<project/>\n");
+    execFileSync("git", ["init", "-q", inner]);
+    execFileSync("git", ["-C", inner, "add", "."], { stdio: "pipe" });
+    execFileSync("git", ["-C", inner, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]);
+    expect(await scan()).toMatch(/No dependency changes\. ✅/);
+    for (const f of ["pom.xml", "service/pom.xml", "other/pom.xml"]) put(f, "<project>2</project>\n");
+    expect(await scan()).toMatch(/not checked: `pom\.xml` does not list/);
   });
 });
 
