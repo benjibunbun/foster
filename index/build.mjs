@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { listCriticalPage, toOrphanRecord } from "../dist/index.js";
+import { getPackages, listCriticalPage, toOrphanRecord } from "../dist/index.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { values } = parseArgs({
@@ -122,11 +122,22 @@ writeFileSync(join(dataDir, "orphans.json"), JSON.stringify({ ...meta, records: 
 const min = unique.filter((r) => r.status !== "active" || r.unpatchedAdvisories.length > 0);
 writeFileSync(join(dataDir, "orphans.min.json"), JSON.stringify({ ...meta, records: min }));
 writeFileSync(join(dataDir, "orphans.csv"), toCsv(unique));
-// Names people rely on, for look-alike (typosquat) detection in foster-oss guard.
+// Names people rely on, for look-alike (typosquat) detection in foster-oss guard. A name that leaves the
+// critical set stays on the list: people still install django, and squatters still imitate it.
+const popularPath = join(dataDir, "popular.json");
+const listed = existsSync(popularPath) ? JSON.parse(readFileSync(popularPath, "utf8")).packages : {};
 const popular = {};
 for (const r of unique) if ((r.dependentRepos ?? 0) >= 1000) (popular[r.ecosystem] ??= []).push([r.name, r.dependentRepos]);
+for (const [eco, list] of Object.entries(listed)) {
+  const current = new Set((popular[eco] ??= []).map(([name]) => name));
+  const left = list.filter(([name]) => !current.has(name));
+  // counts are compared with each other, so refresh these too; the last known count is the fallback
+  const fresh = await getPackages(eco, left.map(([name]) => name)).catch((e) => (console.error(`${eco}: kept old counts (${e.message})`), []));
+  const counts = new Map(fresh.map((p) => [p.name, p.dependent_repos_count]));
+  for (const [name, count] of left) popular[eco].push([name, counts.get(name) ?? count]);
+}
 for (const l of Object.values(popular)) l.sort((a, b) => b[1] - a[1]);
-writeFileSync(join(dataDir, "popular.json"), JSON.stringify({ version: 1, generatedAt: meta.generatedAt, packages: popular }));
+writeFileSync(popularPath, JSON.stringify({ version: 1, generatedAt: meta.generatedAt, packages: popular }));
 writeFileSync(join(dataDir, "stats.json"), JSON.stringify({ generatedAt: meta.generatedAt, ...stats }, null, 2));
 
 for (const f of ["orphans.json", "orphans.csv", "stats.json", "history.json"]) copyFileSync(join(dataDir, f), join(siteDir, "data", f));

@@ -1,6 +1,6 @@
 export * from "./lib/types.js";
 export { classify, toOrphanRecord, unpatchedAdvisories, maxSeverity } from "./lib/classify.js";
-export { getPackage, listCriticalPage, type RawPackage } from "./lib/ecosystems.js";
+export { getPackage, getPackages, listCriticalPage, type RawPackage } from "./lib/ecosystems.js";
 export { queryBatch, getVuln, describeForDependency } from "./lib/osv.js";
 export {
   detectLockfiles,

@@ -27,6 +27,13 @@ jobs:
       - run: npm ci
       - name: Build the index from ecosyste.ms
         run: npm run index:build
+      - name: Keep the previous popular names if guard's tests fail on the new ones
+        run: |
+          npm test || {
+            echo "::warning::guard's tests fail on the new data/popular.json: keeping the previous one"
+            git checkout -- data/popular.json
+            npm test
+          }
       - name: Commit refreshed data
         run: |
           git config user.name "foster-bot"

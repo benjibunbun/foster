@@ -58,6 +58,7 @@ export interface RawPackage {
   funding_links?: string[] | null;
   status?: string | null;
   critical?: boolean | null;
+  registry?: { name?: string } | null;
   advisories?: RawAdvisory[] | null;
   repo_metadata?: RawRepoMetadata | null;
   issue_metadata?: RawIssueMetadata | null;
@@ -82,4 +83,17 @@ export function getPackage(ecosystem: Ecosystem, name: string): Promise<RawPacka
 export async function listCriticalPage(ecosystem: Ecosystem, page: number, perPage = 100): Promise<RawPackage[]> {
   const url = `${BASE}/registries/${REGISTRY[ecosystem]}/packages?critical=true&per_page=${perPage}&page=${page}`;
   return fetchJson<RawPackage[]>(url, { timeoutMs: 120_000, retries: 4 });
+}
+
+const PURL_TYPE: Partial<Record<Ecosystem, string>> = { go: "golang", rubygems: "gem", packagist: "composer" };
+
+/** Current records of many packages, 100 per request. Names ecosyste.ms does not know are left out. */
+export async function getPackages(ecosystem: Ecosystem, names: string[]): Promise<RawPackage[]> {
+  const out: RawPackage[] = [];
+  for (let i = 0; i < names.length; i += 100) {
+    const purls = names.slice(i, i + 100).map((n) => `pkg:${PURL_TYPE[ecosystem] ?? ecosystem}/${n.replace(/^@/, "%40")}`);
+    const found = await fetchJson<RawPackage[]>(`${BASE}/packages/bulk_lookup`, { method: "POST", body: { purls }, timeoutMs: 120_000, retries: 4 });
+    out.push(...found.filter((p) => p.registry?.name === REGISTRY[ecosystem]));
+  }
+  return out;
 }

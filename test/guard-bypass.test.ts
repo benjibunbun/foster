@@ -278,6 +278,9 @@ describe("look-alikes that are simply new and huge", () => {
     expect(lookAlike("rubygems", "aws-sdk-sts", 0)?.unlessSamePublisher).toBe(true);
     // the owner is in the name: an npm scope, a Packagist vendor, a Go module path
     expect(lookAlike("go", "gopkg.in/yaml.v4", 0)).toBeUndefined();
+    expect(lookAlike("go", "sigs.k8s.io/structured-merge-diff/v7", 35)).toBeUndefined();
+    expect(lookAlike("go", "github.com/hashicorp/hcl2", 1_607)).toBeUndefined();
+    expect(lookAlike("go", "github.com/stretchrr/testify", 0)?.name).toBe("github.com/stretchr/testify");
     // a letter changed inside the last word is still a look-alike
     expect(lookAlike("npm", "cross-evn", 0)?.name).toBe("cross-env");
     expect(lookAlike("npm", "react-dmo", 0)?.name).toBe("react-dom");

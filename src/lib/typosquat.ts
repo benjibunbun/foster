@@ -5,8 +5,8 @@ import type { Ecosystem } from "./types.js";
 
 /**
  * Look-alike detection: is a requested name one or two keystrokes away from a far more popular
- * package? Popularity comes from data/popular.json (the ecosyste.ms critical set, built with the
- * Orphan Index), so this works offline and across all six ecosystems.
+ * package? Popularity comes from data/popular.json (names that are or were in the ecosyste.ms critical
+ * set, built with the Orphan Index), so this works offline and across all six ecosystems.
  */
 
 type PopularFile = { version: 1; generatedAt: string; packages: Partial<Record<Ecosystem, [string, number][]>> };
@@ -71,8 +71,8 @@ function intrinsicOwner(ecosystem: Ecosystem, a: string, b: string): boolean {
   const head = (s: string, sep: string, n: number) => s.split(sep).slice(0, n).join(sep);
   if (ecosystem === "npm") return a.startsWith("@") && a.includes("/") && head(a, "/", 1) === head(b, "/", 1);
   if (ecosystem === "packagist") return head(a, "/", 1) === head(b, "/", 1);
-  // github.com/owner/…, gopkg.in/yaml.v3: the host and owner (or gopkg.in's package) are the path's start
-  if (ecosystem === "go") return head(a, "/", a.startsWith("gopkg.in/") ? 2 : 3).replace(/\.v\d+$/, "") === head(b, "/", b.startsWith("gopkg.in/") ? 2 : 3).replace(/\.v\d+$/, "");
+  // github.com/owner/…, sigs.k8s.io/yaml/v4, gopkg.in/yaml.v3: the host and owner (or package) are the path's start
+  if (ecosystem === "go") return head(a, "/", 2).replace(/\.v\d+$/, "") === head(b, "/", 2).replace(/\.v\d+$/, "");
   return false;
 }
 
@@ -152,7 +152,7 @@ export async function repoOwner(ecosystem: Ecosystem, name: string): Promise<str
 
 /** Popular names that need to be at least this widely used to be "impersonated". */
 const MIN_TARGET_REPOS = 1000;
-/** A look-alike name already used by this many repositories is treated as legitimate. */
+/** A look-alike name already used by this many repositories is another project, unless it is a typing slip. */
 const OWN_REPOS_TRUSTED = 1000;
 /** A look-alike name downloaded this often per month is treated as legitimate. */
 const DOWNLOADS_TRUSTED = 100_000;
@@ -179,8 +179,21 @@ function sameFamily(a: string, b: string): "words" | "codes" | null {
 }
 
 /**
+ * `name` is `target` with one letter left out, doubled, or swapped with the next: what fingers do by
+ * accident (expres, expresss, loadsh). Another letter in its place is usually another word (svgr / svgo).
+ */
+function typingSlip(name: string, target: string): boolean {
+  for (let i = 0; i < target.length; i++) {
+    const [before, letter, after] = [target.slice(0, i), target[i]!, target.slice(i + 1)];
+    if (name === before + after || name === before + letter + letter + after) return true;
+    if (after && name === before + after[0] + letter + after.slice(1)) return true;
+  }
+  return false;
+}
+
+/**
  * The popular package `name` most likely imitates, or undefined. `ownRepos` is the requested
- * package's own dependent-repo count when known: a name that is itself widely used is not a squat.
+ * package's own dependent-repo count when known: a name used enough beside the popular one is not a squat.
  */
 export function lookAlike(ecosystem: Ecosystem, name: string, ownRepos?: number | null, ownDownloads?: number | null, totalDownloads?: number): LookAlike | undefined {
   // Dependent-repo counts lag for packages that are new but huge (call-bound, get-proto: a billion
@@ -204,6 +217,10 @@ export function lookAlike(ecosystem: Ecosystem, name: string, ownRepos?: number 
     // laravel/pail beside laravel/sail, symfony/polyfill-php85 beside -php80: only the vendor, scope or
     // module owner can publish under that prefix, so a neighbour inside it is no impostor
     if (intrinsicOwner(ecosystem, k, candidate)) continue;
+    // A package many projects already use is a real package with a similar name (preact/react, vuex/vue),
+    // not a squat. Typing slips collect dependents too (expres: 3,271), so those need a share of the
+    // popular name's use; a fixed number alone would also stop working whenever ecosyste.ms recounts.
+    if (ownRepos && (ownRepos * 100 >= repos || (ownRepos >= OWN_REPOS_TRUSTED && !typingSlip(k, candidate)))) continue;
     const family = sameFamily(k, candidate);
     if (family === "words") continue;
     if (family === "codes") {
@@ -214,12 +231,7 @@ export function lookAlike(ecosystem: Ecosystem, name: string, ownRepos?: number 
     // separator-only differences ("lodash.merge" vs "lodash-merge") are a classic trick too
     if (!best || repos > best.dependentRepos) best = { name: candidate, dependentRepos: repos, distance: dist };
   }
-  best ??= sibling;
-  if (!best) return undefined;
-  // A package many projects already use is a real package with a similar name (preact/react,
-  // vuex/vue, ulid/uuid), not a squat. Squats typically have a handful of dependents.
-  if (ownRepos !== undefined && ownRepos !== null && (ownRepos >= OWN_REPOS_TRUSTED || ownRepos * 100 >= best.dependentRepos)) return undefined;
-  return best;
+  return best ?? sibling;
 }
 
 // ---------------------------------------------------------------- Foster's own name

@@ -252,6 +252,30 @@ describe("look-alike (typosquat) detection", () => {
     expect(lookAlike("npm", "ws", 0)).toBeUndefined(); // too short to judge
   });
 
+  it("judges a typing slip against the popular name's use, and leaves other used names alone", async () => {
+    const { lookAlike } = await import("../src/lib/typosquat.js");
+    // counts as ecosyste.ms reported them on 2026-12-30: typos collect dependents too
+    expect(lookAlike("npm", "expres", 3_271, 39_509)?.name).toBe("express");
+    expect(lookAlike("npm", "eslit", 10_257, 21_598)?.name).toBe("eslint");
+    expect(lookAlike("pypi", "tdqm", 1_070, 96_688)?.name).toBe("tqdm");
+    // another letter is another project: 1,000 repositories are enough
+    expect(lookAlike("npm", "server", 14_284, 35_713)).toBeUndefined(); // beside semver
+    expect(lookAlike("npm", "svgr", 9_063, 18_484)).toBeUndefined(); // beside svgo
+    expect(lookAlike("npm", "svgr", 40, 100)?.name).toBe("svgo");
+    // 1 in 100 of the popular name's use is a real neighbour
+    const { dependentRepos } = lookAlike("npm", "expres", 0)!;
+    expect(lookAlike("npm", "expres", Math.ceil(dependentRepos / 100))).toBeUndefined();
+  });
+
+  it("still knows popular names that left the critical set", async () => {
+    const { lookAlike } = await import("../src/lib/typosquat.js");
+    expect(lookAlike("pypi", "djagno", 0)?.name).toBe("django");
+    expect(lookAlike("pypi", "flake88", 0)?.name).toBe("flake8");
+    expect(lookAlike("npm", "repeat-strng", 0)?.name).toBe("repeat-string");
+    expect(lookAlike("packagist", "swiftmailer/swiftmailler", 0)).toBeUndefined(); // same vendor
+    expect(lookAlike("packagist", "swiftmailr/swiftmailer", 0)?.name).toBe("swiftmailer/swiftmailer");
+  });
+
   it("asks about look-alikes and adds 'did you mean' to unknown names", () => {
     const req = { ecosystem: "npm" as Ecosystem, name: "lodahs", spec: "lodahs" };
     const like = { name: "lodash", dependentRepos: 1_900_000, distance: 1 };

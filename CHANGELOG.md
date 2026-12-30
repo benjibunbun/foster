@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.12
+
+**Look-alikes that guard had stopped questioning are questioned again.** `npm i expres` passed without a word,
+in 0.9.11 too. ecosyste.ms recounted dependent repositories in December (npm, PyPI and Cargo about five times
+higher), and Foster trusted any name used by 1,000 repositories: typos such as `expres` (3,271), `loadsh` and
+`eslit` had passed that mark. Known malware is not affected: it is blocked whatever its counts.
+- A typing slip (a letter left out, doubled or swapped with the next) is now trusted only when it has 1/100 of
+  the popular name's use, or many downloads as before. Other look-alikes (`svgr` beside `svgo`) are still
+  trusted from 1,000 repositories.
+- The weekly refresh no longer drops popular names that leave the critical set (`django`, `flake8`, `torch`),
+  and keeps the previous list when guard's tests fail on the new one.
+
+**A false alarm on Go modules, fixed.** Another major version or module of the same owner is not a look-alike:
+`sigs.k8s.io/structured-merge-diff/v7` in Kubernetes' go.mod.
+
 ## 0.9.11
 
 **False alarms on well-known projects, fixed.** Running guard on real repositories found look-alike questions

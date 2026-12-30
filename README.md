@@ -71,7 +71,7 @@ chains and options before the subcommand (`npm --prefix app ci`), and follows th
 - **Lockfile installs**: `npm ci`, `pnpm install`, `yarn`, `pip install -r`, `uv sync`, `poetry install`,
   `bundle install`, `composer install`, `cargo fetch`. Every locked package is checked for known malware in
   one OSV request; locked names that look like popular packages are looked up too (missing from the
-  registry: deny; a little-used look-alike: ask).
+  registry: deny; a look-alike used far less than the popular name: ask).
 - **No lockfile yet** (a fresh clone, `bun.lockb`): the packages in `package.json`, including dev, optional
   and peer dependencies (npm 7+ installs peers; optional ones are skipped), across every workspace of a
   monorepo (`workspaces`, `pnpm-workspace.yaml`).
