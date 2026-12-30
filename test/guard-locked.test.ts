@@ -125,6 +125,10 @@ describe("what a lockfile really installs", () => {
     ["the locked malware is installed before a command that only writes the lockfile", malicious(), "npm install ms && npm install chalk@5.6.2 --package-lock-only", "deny"],
     ["the locked malware is in the range that is asked for", malicious(), "npm install chalk@^5.5.0", "deny"],
     ["the locked malware is outside the range that is asked for", malicious(), "npm install chalk@^5.6.2", "allow"],
+    ["the locked malware is not what an alias replaces", malicious(), "npm install x@npm:chalk@5.6.2", "deny"],
+    ["the locked malware is not what a download under another name replaces", malicious(), "npm install x@https://registry.npmjs.org/chalk/-/chalk-5.6.2.tgz", "deny"],
+    ["only the lockfile is written, in a fresh clone", malicious(), "npm install ms --package-lock-only", "allow"],
+    ["uv sync, then the project itself", { "pyproject.toml": "[project]\nname='t'\n", "uv.lock": 'version = 1\n\n[[package]]\nname = "ultralytics"\nversion = "8.3.41"\nsource = { registry = "https://pypi.org/simple" }\n' }, "uv sync && uv pip install -e .", "deny"],
     ["a second install does not hide the first", { ...malicious(), "node_modules/x": "" }, "npm ci && npm install ms", "deny"],
   ])("%s", async (_, files, command, want) => {
     const r = await verdict(project(files), command);

@@ -1079,7 +1079,8 @@ export function parseCommand(
         specs.forEach(npm);
         if (!global) {
           lock(`npm ${sub}`, "npm", flagValue(args, "--prefix", "-C"), undefined, true);
-          locked.at(-1)!.replaces = specs.flatMap((s) => npmSpec(s)?.name ?? []);
+          // not "x@npm:chalk": that goes in a folder of its own
+          locked.at(-1)!.replaces = specs.flatMap((s) => npmSpec(s)?.name ?? []).filter((n) => specs.some((s) => s === n || s.startsWith(`${n}@`)));
         }
       } else if (sub !== "add") lock(`npm ${sub}`, "npm", flagValue(args, "--prefix", "-C"));
     } else if (cmd === "pnpm" && sub && ["add", "install", "i", "update", "up", "upgrade"].includes(sub)) {
@@ -1257,7 +1258,7 @@ export function parseCommand(
   const partial = (l: LockfileInstall) => (l.lockOnly ? 8 : 0) + (l.constraint ? 4 : 0) + (l.named ? 2 : 0) + (l.frozen ? 1 : 0);
   const places = new Map<string, LockfileInstall>();
   for (const l of locked.sort((a, b) => partial(b) - partial(a))) {
-    const key = `${l.ecosystem}:${l.dir}:${l.file ?? ""}`;
+    const key = `${l.ecosystem}:${l.dir}:${l.file ?? ""}:${l.manifest ?? ""}`; // "uv sync && pip install -e ." is two installs
     const other = places.get(key);
     // "npm install ms && npm install chalk@5.6.2": the first one still installs the locked chalk
     places.set(key, other && l.replaces ? { ...l, replaces: l.replaces.filter((n) => other.replaces?.includes(n)) } : l);
