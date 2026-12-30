@@ -54,8 +54,9 @@ describe("names that are not look-alikes", () => {
   });
   it("trusts names with a large all-time download count (crates.io and RubyGems count no monthly ones)", async () => {
     const { lookAlike } = await import("../src/lib/typosquat.js");
-    expect(lookAlike("cargo", "adler2", 0, null, 678_000_000)).toBeUndefined();
-    expect(lookAlike("cargo", "adler2", 0, null, 500)?.name).toBe("adler");
+    // a made-up name: a real one (adler2) can join the weekly popular list, which exempts it
+    expect(lookAlike("cargo", "serdee", 0, null, 678_000_000)).toBeUndefined();
+    expect(lookAlike("cargo", "serdee", 0, null, 500)?.name).toBe("serde");
     const { toOrphanRecord } = await import("../src/lib/classify.js");
     expect(toOrphanRecord({ name: "adler2", downloads: 5_000_000, downloads_period: "total" }, "cargo").downloadsTotal).toBe(5_000_000);
   });
