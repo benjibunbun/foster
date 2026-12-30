@@ -33,7 +33,7 @@ npx foster-oss@latest fix                                 # switch to published 
 `fix` updates direct dependencies in `package.json`. For pnpm transitive dependencies, it writes where
 your pnpm reads overrides: `overrides` in `pnpm-workspace.yaml` for pnpm 11 or later, or when that field already
 exists and your pnpm reads it (10.5.1 or later); otherwise `pnpm.overrides` in `package.json`. When both files
-have overrides, both are updated. Existing overrides are kept unless you pass `--force`.
+have overrides, pnpm 10 gets both updated. Existing overrides are kept unless you pass `--force`.
 Run with `--dry-run` to inspect the changes first; `fix` never installs packages.
 
 <p align="center"><img src="brand/guard-demo.svg" alt="foster-oss guard blocking known malware (lodahs), a hallucinated name and an abandoned vulnerable package (request)" width="820"></p>

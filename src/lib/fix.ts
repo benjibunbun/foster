@@ -60,7 +60,7 @@ const badFile = (file: string, message: string) => Object.assign(new Error(`${fi
 const PNPM_WORKSPACE = "pnpm-workspace.yaml";
 
 /** Is this version or range certain to stay inside `range`? */
-const within = (version: string | undefined, range: string) => version !== undefined && semver.validRange(version) !== null && semver.subset(version, range);
+const within = (version: string | undefined, range: string) => version !== undefined && semver.validRange(version) !== null && semver.subset(version, range, { includePrerelease: true });
 
 /**
  * pnpm's version (or range), from what the project asks for or what installed its node_modules: the first that
@@ -103,7 +103,7 @@ function workspaceFile(dir: string): string {
   if (existsSync(join(dir, PNPM_WORKSPACE))) return PNPM_WORKSPACE;
   for (let up = dirname(dir), prev = dir; up !== prev; prev = up, up = dirname(up)) {
     if (!existsSync(join(up, PNPM_WORKSPACE))) continue;
-    if (workspaceDirs(up, workspacePatterns(up, {})).includes(dir)) return relative(dir, join(up, PNPM_WORKSPACE)).replace(/\\/g, "/");
+    if (workspaceDirs(up, workspacePatterns(up, {})).some((d) => !relative(d, dir))) return relative(dir, join(up, PNPM_WORKSPACE)).replace(/\\/g, "/");
     break;
   }
   return PNPM_WORKSPACE;

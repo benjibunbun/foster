@@ -234,7 +234,7 @@ export function isMalwareRecord(v: Pick<OsvVuln, "id" | "aliases" | "summary" | 
   const text = reportText(v);
   if (MALWARE_PACKAGE.test(text)) return true;
   const open = openHijack(v);
-  return BACKDOORED_RELEASE.test(text) && (open === undefined || open === version);
+  return BACKDOORED_RELEASE.test(text) && (open === undefined || (version !== undefined && compareVersions(open, version) === 0));
 }
 
 export interface MalwareReport {

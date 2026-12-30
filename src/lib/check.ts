@@ -64,6 +64,7 @@ export async function malwareNotice(ecosystem: Ecosystem, name: string, version:
   return `MALWARE: some releases of ${name} (${ecosystem}) were malicious: ${list}. Check the exact version before you install or keep it.`;
 }
 
+const PATIENT = { timeoutMs: 10_000, retries: 1 };
 const e = encodeURIComponent;
 const npmPath = (name: string) => (name.startsWith("@") ? `@${e(name.slice(1))}` : e(name));
 const goPath = (name: string) => name.replace(/[A-Z]/g, (c) => `!${c.toLowerCase()}`);
@@ -72,7 +73,7 @@ const goPath = (name: string) => name.replace(/[A-Z]/g, (c) => `!${c.toLowerCase
  * Does this exact version exist on the registry? `check x@99.0.0` must not read as "no known
  * vulnerability" for a version nobody can install. null when the registry cannot say (or is not asked).
  */
-export async function versionExists(ecosystem: Ecosystem, name: string, version: string): Promise<boolean | null> {
+export async function versionExists(ecosystem: Ecosystem, name: string, version: string, wait = PATIENT): Promise<boolean | null> {
   const npmName = npmPath(name);
   const url: Partial<Record<Ecosystem, string>> = {
     npm: `https://registry.npmjs.org/${npmName}/${e(version)}`,
@@ -84,7 +85,7 @@ export async function versionExists(ecosystem: Ecosystem, name: string, version:
   const target = url[ecosystem];
   if (!target || !/^[\w.+-]+$/.test(version)) return target ? false : null;
   try {
-    await fetchJson(target, { timeoutMs: 10_000, retries: 1 });
+    await fetchJson(target, wait);
     return true;
   } catch (err) {
     if (err instanceof HttpError && (err.status === 404 || err.status === 410)) return false;
@@ -96,8 +97,8 @@ export async function versionExists(ecosystem: Ecosystem, name: string, version:
  * The registry's own newest release when `version` is no longer on it; null when it still is, or nobody can say.
  * ecosyste.ms can name a hijacked release as the latest for months after its removal (arrayref 0.3.10).
  */
-export async function newestIfRemoved(ecosystem: Ecosystem, name: string, version: string): Promise<string | null> {
-  if ((await versionExists(ecosystem, name, version)) !== false) return null;
+export async function newestIfRemoved(ecosystem: Ecosystem, name: string, version: string, wait = PATIENT): Promise<string | null> {
+  if ((await versionExists(ecosystem, name, version, wait)) !== false) return null;
   const sources: Partial<Record<Ecosystem, [url: string, read: (body: any) => unknown]>> = {
     npm: [`https://registry.npmjs.org/${npmPath(name)}/latest`, (b) => b.version],
     pypi: [`https://pypi.org/pypi/${e(name)}/json`, (b) => b.info?.version],
@@ -107,6 +108,6 @@ export async function newestIfRemoved(ecosystem: Ecosystem, name: string, versio
   };
   const source = sources[ecosystem];
   if (!source) return null;
-  const newest = await fetchJson(source[0], { timeoutMs: 10_000, retries: 1 }).then(source[1], () => null);
+  const newest = await fetchJson(source[0], wait).then(source[1], () => null);
   return typeof newest === "string" && /\d/.test(newest) && newest !== version ? newest : null;
 }

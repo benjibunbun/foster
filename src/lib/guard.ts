@@ -1373,16 +1373,18 @@ const LIVE_PROBES: GuardProbes = {
   resolveRange: (n, range, latest) => resolveNpmVersion(n, range, latest),
   lockfileMalware,
   samePublisher: (e, a, b) => samePublisher(e, a, b),
-  newestIfRemoved,
-  versionExists,
+  // one short try: a registry that hangs must not use up guard's time limit, which lets the install through
+  newestIfRemoved: (e, n, v) => newestIfRemoved(e, n, v, QUICK),
+  versionExists: (e, n, v) => versionExists(e, n, v, QUICK),
 };
+const QUICK = { timeoutMs: 4_000, retries: 0 };
 
 /** Reports that can still concern a range: not those about releases the registry has since removed. */
 async function stillInstallable(reports: MalwareReport[], ecosystem: Ecosystem, name: string, probe: GuardProbes): Promise<MalwareReport[]> {
   const kept = await mapLimit(reports, 4, async (m) => {
     // shortcut: at most 20 releases are looked up, raise it if a longer list causes a false question
     if (m.wholePackage || !m.versions?.length || m.versions.length > 20) return true;
-    const there = await mapLimit(m.versions, 5, (v) => probe.versionExists(ecosystem, name, v).catch(() => null));
+    const there = await mapLimit(m.versions, 20, (v) => probe.versionExists(ecosystem, name, v).catch(() => null));
     return there.some((x) => x !== false);
   });
   return reports.filter((_, i) => kept[i]);
@@ -1959,7 +1961,7 @@ export async function guardCommand(
         // Both lookups fail open: a slow registry must not block an install.
         const [malware, installRisk] = await Promise.all([
           probe.malware(r.ecosystem, r.name, version).catch(() => [] as MalwareReport[]),
-          r.ecosystem === "npm" ? probe.installRisk(r.name, r.version ?? (r.range ? version : undefined), result.record).catch(() => null) : Promise.resolve(null),
+          r.ecosystem === "npm" && !result.findings.some((f) => f.kind === "malicious") ? probe.installRisk(r.name, r.version ?? (r.range ? version : undefined), result.record).catch(() => null) : Promise.resolve(null),
         ]);
         extras.malware = r.range && !version ? await stillInstallable(malware, r.ecosystem, r.name, probe) : malware;
         extras.installRisk = installRisk;

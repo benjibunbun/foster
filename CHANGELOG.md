@@ -29,8 +29,8 @@ A record that names a hijacked release but no end counts for that release only.
 - `cargo add arrayref` and `pip install num2words`: the package index still named the hijacked release as the
   latest, months after the registry removed it. `guard` now asks the registry for its newest release.
 - `pip install deep-translator`: the advisory about release 1.8.5 has no end and covered every later one.
-- `cargo add arrayref@0.3` and `pip install 'num2words>=0.5'`: a range is no longer questioned when the registry has
-  removed every malicious release.
+- `cargo add arrayref@0.3` and `pip install 'num2words>=0.5'`: a range is no longer questioned when the
+  advisories list their malicious releases and the registry has removed them all.
 
 **Projects on pnpm 12 are scanned.** It writes its own packages and the project's as two documents into
 `pnpm-lock.yaml`. Foster read the longer one, so in a project with fewer packages than pnpm itself lists (17),

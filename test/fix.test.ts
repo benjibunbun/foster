@@ -269,6 +269,7 @@ describe("pnpm workspace overrides", () => {
     const created = pnpm({ packageManager: "pnpm@12.31.0+sha512.abc", pnpm: { overrides: { foo: "1" } } });
     expect(created.files).toEqual([workspaceFile]);
     expect(text(created.dir, workspaceFile)).toBe(`overrides:\n  ip@2.0.1: ${target}\n`);
+    expect(pnpm({ packageManager: "pnpm@13.0.0-alpha.0" }).files).toEqual([workspaceFile]);
     const added = pnpm({ devEngines: { packageManager: { name: "pnpm", version: "^11.0.0" } } }, "# apps\npackages:\n  - apps/*\n");
     expect(text(added.dir, workspaceFile)).toBe(`# apps\npackages:\n  - apps/*\noverrides:\n  ip@2.0.1: ${target}\n`);
     expect(pnpm({}, undefined, '{\n  "packageManager": "pnpm@11.29.1"\n}').files).toEqual([workspaceFile]);

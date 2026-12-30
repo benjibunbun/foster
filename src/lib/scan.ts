@@ -221,7 +221,7 @@ export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions 
       const v = vulnDetails.get(id);
       if (!v || v.withdrawn || isInformational(v)) continue;
       const hijacked = openHijack(v);
-      if (hijacked !== undefined && hijacked !== "0" && hijacked !== dep.version) continue; // a later, clean release
+      if (hijacked !== undefined && hijacked !== "0" && compareVersions(hijacked, dep.version) !== 0) continue; // a later, clean release
       vulns.push(describeForDependency(v, dep));
     }
     // from git or a URL: the registry's advisories and status describe another artefact. Known malware stays.
