@@ -61,6 +61,12 @@ export interface LockfileInstall {
    * lockfile is checked here (the named packages are checked on their own), not the whole lockfile again.
    */
   named?: boolean;
+  /** Only writes the lockfile (`npm install x --package-lock-only`). */
+  lockOnly?: boolean;
+  /** The packages npm looks up again for this command, whatever the lockfile has for them: the named ones. */
+  replaces?: string[];
+  /** A constraints file: it installs nothing by itself, it picks versions. Known malware counts, a look-alike name does not. */
+  constraint?: boolean;
 }
 
 export type Decision = "allow" | "ask" | "deny";
@@ -1020,7 +1026,7 @@ export function parseCommand(
       lock(tool, "pypi", undefined, path);
       for (const { kind, value } of requirementEntries(path)) {
         if (kind === "file") requirements(tool, value, seen, dirname(path));
-        else if (kind === "constraint") lock(tool, "pypi", undefined, resolve(dirname(path), value));
+        else if (kind === "constraint") lock(tool, "pypi", undefined, resolve(dirname(path), value), false, true);
         else if (kind === "editable") editable(value);
         else if (localProject(value)) projectInstall(value);
         else if (kind === "unknown") unread(`the line "${value}"`, "is one Foster does not understand");
@@ -1030,12 +1036,13 @@ export function parseCommand(
     // "-c file" and uv's "--overrides file" pick the version of what is named: their pins are checked like a requirements file's
     const constraints = (tool: string, a: string[]) => {
       const set = (tool.startsWith("uv") ? ["UV_CONSTRAINT", "UV_OVERRIDE"] : ["PIP_CONSTRAINT"]).flatMap((name) => env.get(name)?.split(/\s+/).filter(Boolean) ?? []);
-      for (const file of [...flagValues(a, "-c", "--constraint", "--constraints", "--override", "--overrides"), ...set]) lock(`${tool} -c`, "pypi", undefined, file);
+      for (const file of [...flagValues(a, "-c", "--constraint", "--constraints", "--override", "--overrides"), ...set]) lock(`${tool} -c`, "pypi", undefined, file, false, true);
     };
     // npm ci and --frozen-lockfile / --immutable installs use the lockfile as it is; others may rewrite it
     const frozen = (cmd === "npm" && !!sub && NPM_LOCKED.includes(sub)) || args.some((a) => ["--frozen-lockfile", "--immutable", "--immutable-cache"].includes(a));
-    const lock = (tool: string, ecosystem: Ecosystem, at?: string, file?: string, named = false) =>
-      locked.push({ tool, dir: at ? resolve(dir, at) : dir, ecosystem, ...(file ? { file } : {}), ...(frozen ? { frozen } : {}), ...(named ? { named } : {}) });
+    const lockOnly = args.some((a) => ["--package-lock-only", "--lockfile-only", "--mode=update-lockfile"].includes(a));
+    const lock = (tool: string, ecosystem: Ecosystem, at?: string, file?: string, named = false, constraint = false) =>
+      locked.push({ tool, dir: at ? resolve(dir, at) : dir, ecosystem, ...(file ? { file } : {}), ...(frozen ? { frozen } : {}), ...(named ? { named, ...(lockOnly ? { lockOnly } : {}) } : {}), ...(constraint ? { constraint } : {}) });
     // "npm install x" in a project installs the whole project too: whatever package.json adds that the
     // lockfile lacks comes along. A global install (-g) has no project.
     const global = args.includes("-g") || args.includes("--global") || args.includes("--location=global") || (args.includes("--location") && args[args.indexOf("--location") + 1] === "global");
@@ -1070,7 +1077,10 @@ export function parseCommand(
       const specs = positional(args, "npm");
       if (specs.length) {
         specs.forEach(npm);
-        if (!global) lock(`npm ${sub}`, "npm", flagValue(args, "--prefix", "-C"), undefined, true);
+        if (!global) {
+          lock(`npm ${sub}`, "npm", flagValue(args, "--prefix", "-C"), undefined, true);
+          locked.at(-1)!.replaces = specs.flatMap((s) => npmSpec(s)?.name ?? []);
+        }
       } else if (sub !== "add") lock(`npm ${sub}`, "npm", flagValue(args, "--prefix", "-C"));
     } else if (cmd === "pnpm" && sub && ["add", "install", "i", "update", "up", "upgrade"].includes(sub)) {
       const specs = positional(args, "pnpm");
@@ -1243,10 +1253,18 @@ export function parseCommand(
       found.push(unresolvedSpec("npm", `${tokens.join(" ")} (package names read from stdin)`));
     }
   }
-  // de-duplicate
+  // de-duplicate. The last one counts: put the entry that is checked most completely there ("npm ci && npm install x" is npm ci)
+  const partial = (l: LockfileInstall) => (l.lockOnly ? 8 : 0) + (l.constraint ? 4 : 0) + (l.named ? 2 : 0) + (l.frozen ? 1 : 0);
+  const places = new Map<string, LockfileInstall>();
+  for (const l of locked.sort((a, b) => partial(b) - partial(a))) {
+    const key = `${l.ecosystem}:${l.dir}:${l.file ?? ""}`;
+    const other = places.get(key);
+    // "npm install ms && npm install chalk@5.6.2": the first one still installs the locked chalk
+    places.set(key, other && l.replaces ? { ...l, replaces: l.replaces.filter((n) => other.replaces?.includes(n)) } : l);
+  }
   return {
     packages: [...new Map(found.map((r) => [`${r.ecosystem}:${r.name}@${r.version ?? r.range ?? ""}`, r])).values()],
-    lockfiles: [...new Map(locked.map((l) => [`${l.ecosystem}:${l.dir}:${l.file ?? ""}`, l])).values()],
+    lockfiles: [...places.values()],
     sources: [...new Map(sources.map((s) => [`${s.ecosystem}:${s.value}:${s.via}`, s])).values()],
   };
 }
@@ -1255,7 +1273,7 @@ export function parseCommand(
 const alreadyInstalled = (install: LockfileInstall): boolean =>
   !!install.named &&
   // Yarn's Plug'n'Play has no node_modules. Its .pnp.cjs says nothing: it can be part of the repository.
-  ["node_modules", ".yarn/install-state.gz"].some((sign) => existsSync(join(install.dir, sign)));
+  (!!install.lockOnly || ["node_modules", ".yarn/install-state.gz"].some((sign) => existsSync(join(install.dir, sign))));
 
 export interface LockedDependencies {
   files: string[];
@@ -1746,7 +1764,7 @@ async function checkLockfileInstall(
   const [hits, { squats, unchecked }] = await Promise.all([
     probe.lockfileMalware(deps, lost).catch((err: Error) => ((failed = err.message), [] as LockedMalware[])),
     // a git or URL dependency is not a registry name, so it cannot be "missing" or a look-alike there
-    lockfileSquats(deps.filter((d) => !d.external && askable(d) && !allow?.allows(d.ecosystem, d.name)), check, exists, probe),
+    lockfileSquats(install.constraint ? [] : deps.filter((d) => !d.external && askable(d) && !allow?.allows(d.ecosystem, d.name)), check, exists, probe),
   ]);
   if (lost.size) failed ??= `no details for ${lost.size} ${lost.size === 1 ? "advisory" : "advisories"}: ${[...lost.values()][0]}`;
   const reasons: string[] = [];
@@ -1930,6 +1948,15 @@ export async function guardCommand(
         decision: "ask",
         reason: `${install.tool}: Foster cannot check ${locked.unreadable.join(", ")}, so what this installs is not known. If the file has merge conflict markers in it, resolve those first.`,
       });
+    }
+    // "npm install chalk@5.6.2" (or "npm update chalk") replaces the locked chalk: check what comes in its place, not
+    // the locked one. In a workspace another package.json can hold on to it, and pnpm and yarn keep it for who shares it.
+    if (lockedNpm && install.replaces?.length && !kept && !workspacePatterns(install.dir, readManifest(install.dir) ?? {}).length) {
+      const asked = parsed.packages.filter((p) => p.ecosystem === "npm" && install.replaces!.includes(p.name));
+      const keeps = (d: Dependency) => asked.some((p) => p.name === d.name && (p.version === d.version || (!!p.range && semver.satisfies(d.version, p.range))));
+      locked.deps = locked.deps.filter((d) => !d.direct || !install.replaces!.includes(d.name) || keeps(d));
+      // without a version npm goes by the range in package.json
+      requested.push(...manifestPackages(install.dir, "the version npm keeps to").filter((m) => asked.some((p) => p.name === m.name && p.spec === p.name)));
     }
     // the root's preinstall/install/postinstall/prepare scripts run on a project install
     if (install.ecosystem === "npm" && !install.file) requested.push(...lifecyclePackages(install.dir).filter(notNamed));

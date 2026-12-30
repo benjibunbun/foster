@@ -774,7 +774,11 @@ function pnpmPackage(rawKey: string, entry?: { name?: string; version?: string }
   key = key.replace(/\(.*$/, ""); // peer suffix "(react@18.2.0)"
   // v9 has the address of a git or URL dependency in the key, and its version beside it
   const address = /^(.[^@]*)@([a-z][a-z+]*:.*)$/i.exec(key);
-  if (address) return /^(file|link|runtime):/i.test(address[2]!) ? null : [address[1]!, entry?.version ?? address[2]!]; // a folder of the project, or Node itself, is no package
+  if (address) {
+    // a folder of the project, or Node itself, is no package
+    if (/^(file|link):/i.test(address[2]!) || (/^(node|deno|bun)$/.test(address[1]!) && /^(runtime|tool):/.test(address[2]!))) return null;
+    return [address[1]!, entry?.version ?? address[2]!];
+  }
   key = key.replace(/(\/\d[^/_]*)_.*$/, "$1"); // v5 peer suffix after the version ("/foo/1.0.0_react@18"), never in a name
   // v5 uses "/name/1.2.3", v6+ uses "/name@1.2.3"
   let pair = splitNameVersion(key);
@@ -839,6 +843,14 @@ export function parseYarnLock(text: string): [string, string][] {
     if (!line.trim() || line.startsWith("#")) continue;
     const refuse = () => new Error(`not a line that yarn writes: ${line.trim().slice(0, 60)}`);
     if (line.startsWith("    ") && previous === "map") continue;
+    if (CONFLICT_MARKER.test(line)) {
+      // yarn merges both sides by itself. Under an entry, each side is an entry of its own with the same header.
+      const above = entry as { name: string | null; range: string } | null;
+      close();
+      entry = { name: above?.name ?? null, range: above?.range ?? "" };
+      if (previous === "header") previous = "field";
+      continue;
+    }
     if (previous === "header" || line.startsWith("  ")) {
       if (!YARN_FIELD.test(line)) throw refuse();
       previous = line.endsWith(":") ? "map" : "field";
@@ -853,7 +865,6 @@ export function parseYarnLock(text: string): [string, string][] {
       entry[field] = value;
       continue;
     }
-    if (CONFLICT_MARKER.test(line)) continue;
     if (!YARN_HEADER.test(line)) throw refuse();
     if (line.startsWith("? ")) continue; // a long header: its ":" is on the next line
     previous = "header";

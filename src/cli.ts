@@ -175,12 +175,17 @@ async function main(argv: string[]): Promise<number> {
       if (values.sarif) mkdirSync(dirname(resolvePath(values.sarif)), { recursive: true });
       if (values.sarif) writeFileSync(values.sarif, formatSarif(result, fosterVersion(), process.cwd(), values.all));
       // not "nothing found": a pull request could hide a package in a lockfile that cannot be read
-      if (result.unreadable) console.error(`foster-oss: could not read ${result.unreadable.join(", ").replace(/\p{Cc}/gu, "?")}`);
+      if (result.unreadable) console.error(couldNotRead(result.unreadable));
       return result.unreadable ? 3 : shouldFail(result.findings, failOn) ? 1 : 0;
     }
     case "fix": {
       const dir = arg ?? ".";
       const scan = await scanProject(dir, { offline: values.offline, includeStaged: values["include-staged"] });
+      if (scan.unreadable) {
+        // "nothing to fix" would be a guess
+        console.error(couldNotRead(scan.unreadable));
+        return 3;
+      }
       const result = applyFixes(dir, scan.findings, { dryRun: values["dry-run"], force: values.force });
       for (const w of scan.warnings) if (w.startsWith(".foster.json")) console.log(`warning: ${w}`);
       console.log(formatFix(result, installCommand(result.manager), Boolean(scan.ignored)));
@@ -289,6 +294,8 @@ In Claude Code the plugin works without it: /plugin install foster --marketplace
 }
 
 class UsageError extends Error {}
+
+const couldNotRead = (files: string[]) => `foster-oss: could not read ${files.join(", ").replace(/\p{Cc}/gu, "?")}`;
 
 /**
  * Claude Code PreToolUse hook: read the hook JSON from stdin, and for Bash commands that install

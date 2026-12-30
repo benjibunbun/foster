@@ -103,7 +103,7 @@ export function formatText(result: ScanResult, color = false, showAll = false): 
   if (result.findings.length === 0) {
     // an empty folder is not a clean project: say that nothing was checked
     const nothing = nothingChecked(result);
-    lines.push(nothing ? c(33, nothing) : c(32, "No orphaned or unpatched dependencies found."));
+    lines.push(nothing ? c(33, nothing) : result.unreadable ? c(33, "No orphaned or unpatched dependencies in the files that could be read.") : c(32, "No orphaned or unpatched dependencies found."));
     if (result.ignored) lines.push("", ...ignoredLines(result));
     return lines.join("\n");
   }
@@ -174,7 +174,7 @@ export function formatMarkdown(result: ScanResult): string {
   const out: string[] = ["## 🏠 Foster dependency check", ""];
   if (result.since) out.push(`Dependencies **added or changed** since \`${shortRef(result.since)}\` (${result.unchangedCount ?? 0} unchanged packages skipped).`, "");
   if (result.findings.length === 0) {
-    out.push(nothingChecked(result) ?? (result.since && result.dependencyCount === 0 ? "No dependency changes. ✅" : `No orphaned or unpatched dependencies among ${result.dependencyCount} ${result.since ? "new or changed " : ""}packages. ✅`));
+    out.push(nothingChecked(result) ?? (result.since && result.dependencyCount === 0 ? "No dependency changes. ✅" : `No orphaned or unpatched dependencies among ${result.dependencyCount} ${result.since ? "new or changed " : ""}packages${result.unreadable ? " in the files that could be read." : ". ✅"}`));
   } else {
     for (const kind of Object.keys(KIND_TITLE) as FindingKind[]) {
       const group = result.findings.filter((f) => f.kind === kind);

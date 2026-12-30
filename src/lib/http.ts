@@ -63,12 +63,14 @@ export async function fetchJson<T>(url: string, opts: FetchJsonOptions = {}): Pr
         body: body !== undefined ? JSON.stringify(body) : undefined,
         signal: stop.signal,
       });
+      // an error page nobody reads keeps the connection, and with it the process, open for as long as the server likes
+      if (!res.ok) await res.body?.cancel().catch(() => {});
       if (res.status === 404) {
         throw new HttpError(404, url, `Not found: ${url}`);
       }
       if (res.status === 429 || res.status >= 500) {
         lastError = new HttpError(res.status, url, `HTTP ${res.status} from ${url}`);
-        await sleep(500 * 2 ** attempt);
+        if (attempt < retries) await sleep(500 * 2 ** attempt);
         continue;
       }
       if (!res.ok) {

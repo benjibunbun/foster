@@ -12,7 +12,10 @@ download, for npm, yarn, pnpm, bun, pip and uv, and more of what they cannot rea
 - Versions that a `pyproject.toml` pins are checked as such. They were looked up as the latest release.
 - `scan` reads the other lockfiles when one of them cannot be read, names it, and exits with 3. It used to stop at the
   first. It also says how many packages of a `requirements.txt` it left out because they have no exact version.
-- `npm install x` in a fresh clone installs the whole lockfile, so all of it is checked, not only `x`.
+- A `yarn.lock` with merge conflicts is read on both sides, because yarn merges such a file by itself.
+- `npm install x` in a fresh clone installs the whole lockfile, so all of it is checked, not only `x`. A locked package
+  that the command itself replaces (`npm install chalk@5.6.2`) does not count.
+- `npm ci && npm install x` is checked like `npm ci`. The second command used to replace the check of the first.
 - When OSV answers but the details of an advisory cannot be fetched, malware with a `MAL-` report is still blocked, and
   for the rest `guard` and `scan` say what is missing. One failed request used to discard the whole answer.
 - An error inside Foster makes the Claude Code hook ask. It used to let the install through without a word.
@@ -29,7 +32,7 @@ download, for npm, yarn, pnpm, bun, pip and uv, and more of what they cannot rea
 
 **Faster.** Look-alike names in a lockfile are found about ten times faster, and very large lockfiles are read in seconds.
 `scan --since` no longer walks the whole folder with git, which could take until its 5-second limit where folder links
-form a loop.
+form a loop. When a service answers with errors, Foster no longer waits once more after its last try.
 
 ## 0.11.0
 
