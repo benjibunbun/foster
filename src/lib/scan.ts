@@ -6,11 +6,12 @@ import { maxSeverity, toOrphanRecord } from "./classify.js";
 import { findPatch, indexByName, indexKey, loadOrphanIndex, loadRegistry, type PatchRegistry } from "./data.js";
 import { getPackage } from "./ecosystems.js";
 import { mapLimit } from "./http.js";
+import { findIgnoreRule, loadIgnoreRules, type IgnoreRule } from "./ignore.js";
 import { detectLockfiles, mergeInto, readDependencies } from "./lockfile.js";
 import { describeForDependency, isInformational, getVulns, lowestFixAbove, newerReleaseEscapes, queryBatch, type OsvVuln, type VulnForDependency } from "./osv.js";
 import { compareVersions, rangeIncludes } from "./versions.js";
 import { alternativesFor } from "./replacements.js";
-import type { AdvisorySummary, Dependency, Finding, FindingSummary, MaintenanceStatus, OrphanRecord, ScanResult, Severity } from "./types.js";
+import type { AdvisorySummary, Dependency, Finding, FindingSummary, IgnoredAdvisory, MaintenanceStatus, OrphanRecord, ScanResult, Severity } from "./types.js";
 
 export interface ScanOptions {
   /** Use only data bundled with this release: no OSV, no ecosyste.ms, no remote registry. */
@@ -28,6 +29,8 @@ export interface ScanOptions {
   recursive?: boolean;
   /** Only check dependencies added or changed since this git ref (e.g. the base of a pull request). */
   since?: string;
+  /** Advisories to leave out. scanProject and scanSbom read them from the project's `.foster.json`. */
+  ignore?: IgnoreRule[];
 }
 
 const KIND_ORDER: Finding["kind"][] = ["malicious", "patch-available", "orphaned-vulnerable", "unpatched-vulnerable", "upgrade-available", "orphaned"];
@@ -110,7 +113,8 @@ export async function scanProject(dirInput: string, opts: ScanOptions = {}): Pro
     else mergeInto(prev, d); // direct in any sub-project counts
   }
   const deps = [...merged.values()];
-  const findings = await analyzeDependencies(deps, opts, warnings);
+  const ignored: IgnoredAdvisory[] = [];
+  const findings = await analyzeDependencies(deps, { ...opts, ignore: opts.ignore ?? loadIgnoreRules(dir, warnings) }, warnings, ignored);
   return {
     dir,
     scannedAt: new Date().toISOString(),
@@ -119,6 +123,7 @@ export async function scanProject(dirInput: string, opts: ScanOptions = {}): Pro
     findings,
     summary: summarize(findings),
     warnings,
+    ...(ignored.length ? { ignored } : {}),
     ...(opts.since ? { since: opts.since, unchangedCount: unchanged } : {}),
   };
 }
@@ -153,7 +158,8 @@ export async function scanSbom(file: string, opts: ScanOptions = {}): Promise<Sc
   const skipped = Object.entries(sbom.skipped);
   if (skipped.length) warnings.push(`not covered yet: ${skipped.map(([t, n]) => `${n} ${t}`).join(", ")} package(s)`);
   if (sbom.dependencies.length === 0) warnings.push(`no supported packages with versions found in this ${sbom.format} SBOM`);
-  const findings = await analyzeDependencies(sbom.dependencies, opts, warnings);
+  const ignored: IgnoredAdvisory[] = [];
+  const findings = await analyzeDependencies(sbom.dependencies, { ...opts, ignore: opts.ignore ?? loadIgnoreRules(dirname(path), warnings) }, warnings, ignored);
   return {
     dir: dirname(path),
     scannedAt: new Date().toISOString(),
@@ -162,10 +168,19 @@ export async function scanSbom(file: string, opts: ScanOptions = {}): Promise<Sc
     findings,
     summary: summarize(findings),
     warnings,
+    ...(ignored.length ? { ignored } : {}),
   };
 }
 
-export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions = {}, warnings: string[] = []): Promise<Finding[]> {
+export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions = {}, warnings: string[] = [], ignored: IgnoredAdvisory[] = []): Promise<Finding[]> {
+  /** Does the project ignore this advisory for this package? If so, it is listed in `ignored`, once. */
+  const isIgnored = (dep: Dependency, advisory: string, severity: Severity = "UNKNOWN"): boolean => {
+    const rule = findIgnoreRule(opts.ignore ?? [], dep.ecosystem, dep.name, advisory);
+    if (!rule) return false;
+    if (!ignored.some((i) => i.ecosystem === dep.ecosystem && i.package === dep.name && i.version === dep.version && i.advisory === advisory))
+      ignored.push({ ecosystem: dep.ecosystem, package: dep.name, version: dep.version, advisory, severity, ...(rule.reason ? { reason: rule.reason } : {}), ...(rule.until ? { until: rule.until } : {}) });
+    return true;
+  };
   const loadOpts = { offline: opts.offline };
   const [registry, indexFile] = await Promise.all([
     loadRegistry({ ...loadOpts, file: opts.registryFile }, warnings),
@@ -213,7 +228,8 @@ export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions 
         if (!a.range || rangeIncludes(a.range, dep.version)) vulns.push({ advisory: a, fixedVersions: [], lastAffected: [], isMalware: false });
       }
     }
-    return { dep, vulns, record };
+    // malware is never ignored, whatever the project's file says
+    return { dep, vulns: vulns.filter((v) => v.isMalware || !isIgnored(dep, v.advisory.id, v.advisory.severity)), record };
   });
 
   // 3. Live maintenance lookups for vulnerable packages the index does not cover.
@@ -268,7 +284,7 @@ export async function analyzeDependencies(deps: Dependency[], opts: ScanOptions 
         unpatched.push(v.advisory);
       }
     }
-    const f = toFinding(p.dep, dedupeAdvisories(unpatched), dedupeAdvisories(fixable), highestVersion(fixes), p.record, registry, opts.includeStaged ?? false);
+    const f = toFinding(p.dep, dedupeAdvisories(unpatched), dedupeAdvisories(fixable), highestVersion(fixes), p.record, registry, opts.includeStaged ?? false, (id) => isIgnored(p.dep, id));
     if (f) {
       // Where to go next: a maintained replacement, for anything that is not a plain upgrade.
       if (f.kind !== "upgrade-available") f.alternatives = alternativesFor(f.dependency.ecosystem, f.dependency.name);
@@ -292,13 +308,17 @@ function toFinding(
   record: OrphanRecord | undefined,
   registry: PatchRegistry,
   includeStaged: boolean,
+  isIgnored: (advisory: string) => boolean,
 ): Finding | null {
   const status: MaintenanceStatus = record?.status ?? "unknown";
-  const patch = findPatch(registry, dep, includeStaged);
+  const found = findPatch(registry, dep, includeStaged);
+  // a patch is still worth reporting while it fixes something the project has not accepted
+  const patched = found?.advisories.filter((id) => !isIgnored(id)) ?? [];
+  const patch = patched.length ? found : undefined;
   const label = `${dep.name}@${dep.version}`;
 
   if (patch) {
-    const advisories = unpatched.length ? unpatched : patch.advisories.map((id) => ({ id, url: id.startsWith("GHSA-") ? `https://github.com/advisories/${id}` : `https://osv.dev/vulnerability/${id}`, severity: "UNKNOWN" as Severity, title: id }));
+    const advisories = unpatched.length ? unpatched : patched.map((id) => ({ id, url: id.startsWith("GHSA-") ? `https://github.com/advisories/${id}` : `https://osv.dev/vulnerability/${id}`, severity: "UNKNOWN" as Severity, title: id }));
     return {
       kind: "patch-available",
       dependency: dep,

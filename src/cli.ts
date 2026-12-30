@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { checkPackage, malwareNotice, parseSpec, versionExists } from "./lib/check.js";
 import { applyFixes, installCommand } from "./lib/fix.js";
 import { fosterVersion } from "./lib/http.js";
-import { formatFix, formatMarkdown, formatRecord, formatSarif, formatText } from "./lib/report.js";
+import { formatFix, formatMarkdown, formatRecord, formatSarif, formatText, ignoredLines } from "./lib/report.js";
 import { describeAlternatives } from "./lib/replacements.js";
 import { commandLineFrom, guardCommand, guardWithin, installsSomething, splitGuardArgs } from "./lib/guard.js";
 import { shellInit, SHELLS, type Shell } from "./lib/shell.js";
@@ -181,6 +181,7 @@ async function main(argv: string[]): Promise<number> {
       const scan = await scanProject(dir, { offline: values.offline, includeStaged: values["include-staged"] });
       const result = applyFixes(dir, scan.findings, { dryRun: values["dry-run"], force: values.force });
       console.log(formatFix(result, installCommand(result.manager)));
+      if (scan.ignored) console.log(["", ...ignoredLines(scan)].join("\n"));
       return 0;
     }
     case "check": {

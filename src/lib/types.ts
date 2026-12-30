@@ -125,6 +125,17 @@ export interface Finding {
   message: string;
 }
 
+/** An advisory left out of the findings because the project's `.foster.json` says so. */
+export interface IgnoredAdvisory {
+  ecosystem: Ecosystem;
+  package: string;
+  version: string;
+  advisory: string;
+  severity: Severity;
+  reason?: string;
+  until?: string;
+}
+
 export interface ScanResult {
   dir: string;
   scannedAt: string;
@@ -137,6 +148,8 @@ export interface ScanResult {
   since?: string;
   /** Packages skipped because they were already present at `since`. */
   unchangedCount?: number;
+  /** Advisories the project's `.foster.json` ignores. Never known malware. */
+  ignored?: IgnoredAdvisory[];
   /** Findings per kind, with how many are direct dependencies. */
   summary?: FindingSummary;
 }

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.10.0
+
+**`scan` can leave out an advisory you have looked at and accept** (#4), so CI stays green without lowering
+`fail-on`. In the project's `.foster.json`:
+`{ "ignore": [{ "package": "elliptic", "advisory": "GHSA-848j-6mx2-7j84", "reason": "only used in tests", "until": "2027-06-01" }] }`
+- One entry is one package and one advisory, without wildcards; after `until` it stops counting, with a warning.
+- Every report (text, markdown, `--json`, the pull request comment) lists what was ignored: a pull request can
+  change that file. Known malware is never ignored.
+- `fix` leaves out a patch when everything it fixes is ignored, and says so. `guard` does not read this list.
+
+**`fix` respects overrides kept in `pnpm-workspace.yaml`** (#7, by @benjibunbun in #12). When that file has an
+`overrides` field, `fix` reads and updates it there, keeping comments and formatting, instead of adding
+`pnpm.overrides` to `package.json`.
+
+**The GitHub Action uses current versions** of the actions it calls (setup-node 7, github-script 9, CodeQL's SARIF
+upload 4).
+
 ## 0.9.12
 
 **Look-alikes that guard had stopped questioning are questioned again.** `npm i expres` passed without a word,

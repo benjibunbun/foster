@@ -396,6 +396,17 @@ the e18e community's [module-replacements](https://github.com/e18e/module-replac
 every ecosystem from Foster's reviewed list in [`registry/alternatives.json`](registry/alternatives.json)
 (e.g. `jwt-go` → `golang-jwt/jwt/v5`, `failure` → `anyhow`/`thiserror`, `phpexcel` → `phpspreadsheet`).
 
+**Accept a finding you have looked at**, so CI stays green, in the `.foster.json` of the scanned folder or the
+nearest one above it:
+
+```json
+{ "ignore": [{ "package": "elliptic", "advisory": "GHSA-848j-6mx2-7j84", "reason": "only used in tests", "until": "2027-06-01" }] }
+```
+
+`package` is one name (`pypi:name` to say which registry) and `advisory` the id Foster prints; `reason` and
+`until` (the last day it counts) are optional. The package's other advisories are still reported. A pull request
+can change this file, so every report lists what was ignored, and known malware is reported whatever it says.
+
 `fix` is npm-ecosystem only for now (npm, pnpm, yarn). Other ecosystems get findings only.
 
 A patch from a third-party provider is that provider's code and responsibility. Foster lists it so

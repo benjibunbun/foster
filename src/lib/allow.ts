@@ -30,7 +30,8 @@ export interface Allowed {
 }
 
 const ECOSYSTEMS = new Set<Ecosystem>(["npm", "pypi", "cargo", "go", "rubygems", "packagist"]);
-const norm = (ecosystem: Ecosystem | null, name: string) =>
+/** A name in its registry's spelling: PyPI ignores case and -_., Packagist and Go case. */
+export const normalizeName = (ecosystem: Ecosystem | null, name: string) =>
   ecosystem === "pypi" ? name.toLowerCase().replace(/[-_.]+/g, "-") : ecosystem === "packagist" || ecosystem === "go" ? name.toLowerCase() : name;
 
 /** "*", "a*", "@*", "github.com/*": a wildcard that names no scope, owner or prefix allows anyone's packages. */
@@ -75,11 +76,11 @@ function compile(entries: string[], source: string, fromProject: boolean, warnin
 /** Each name is compared in its registry's spelling: PyPI ignores case and -_., Packagist and Go case. */
 function ruleMatches(rule: Rule, ecosystem: Ecosystem, name: string): boolean {
   if (rule.ecosystem && rule.ecosystem !== ecosystem) return false;
-  const pattern = norm(ecosystem, rule.pattern);
+  const pattern = normalizeName(ecosystem, rule.pattern);
   // without a "/" before it, a "*" stays inside one name: "github*" is not every module on GitHub
   const star = pattern.slice(0, pattern.indexOf("*")).includes("/") ? ".*" : "[^/]*";
   const body = pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(star);
-  return new RegExp(`^${body}$`).test(norm(ecosystem, name));
+  return new RegExp(`^${body}$`).test(normalizeName(ecosystem, name));
 }
 
 const PUBLIC_NPM = /^https?:\/\/registry\.(npmjs\.org|yarnpkg\.com|npmmirror\.com)\/?/i;

@@ -66,6 +66,19 @@ export function stuckBehind(f: Finding, findings: Finding[]): string[] | null {
   return f.dependency.via.every((v) => unmaintained.has(v)) ? f.dependency.via : null;
 }
 
+/** What the project's .foster.json left out: always reported, because a pull request can add to that file. */
+export function ignoredLines(result: ScanResult, markdown = false): string[] {
+  const list = result.ignored ?? [];
+  if (!list.length) return [];
+  const code = (s: string) => (markdown ? `\`${s.replace(/`/g, "'")}\`` : s);
+  const title = `${list.length} ${list.length === 1 ? "advisory" : "advisories"} ignored by ${code(".foster.json")}:`;
+  return [
+    markdown ? `**${title}**` : title,
+    ...(markdown ? [""] : []),
+    ...list.map((i) => `- ${code(`${i.package}@${i.version}`)} ${i.advisory}${i.severity === "UNKNOWN" ? "" : ` [${i.severity}]`}${i.reason ? `: ${code(i.reason)}` : ""}${i.until ? ` (until ${i.until})` : ""}`),
+  ];
+}
+
 export function formatText(result: ScanResult, color = false, showAll = false): string {
   const c = (code: number, s: string) => (color ? `\x1b[${code}m${s}\x1b[0m` : s);
   const lines: string[] = [];
@@ -77,6 +90,7 @@ export function formatText(result: ScanResult, color = false, showAll = false): 
   if (result.findings.length === 0) {
     // an empty folder is not a clean project: say that nothing was checked
     lines.push(result.dependencyCount === 0 && !result.since && !result.lockfiles.length ? c(33, "Nothing was checked: no supported lockfile here.") : c(32, "No orphaned or unpatched dependencies found."));
+    if (result.ignored) lines.push("", ...ignoredLines(result));
     return lines.join("\n");
   }
   const quiet = result.findings.filter((f) => f.kind === "orphaned");
@@ -122,6 +136,7 @@ export function formatText(result: ScanResult, color = false, showAll = false): 
   }
   lines.push("");
   if (stuckLines.length) lines.push(...stuckLines, "");
+  if (result.ignored) lines.push(...ignoredLines(result), "");
   lines.push(summaryLine(result.findings));
   if (result.findings.some((f) => f.kind === "malicious"))
     lines.push(c(41, "Known malware is installed. Remove it, then rotate every credential and token this machine and your CI can reach."));
@@ -179,6 +194,7 @@ export function formatMarkdown(result: ScanResult): string {
     }
     out.push(summaryLine(result.findings));
   }
+  if (result.ignored) out.push("", ...ignoredLines(result, true));
   for (const w of result.warnings) out.push("", `> ⚠️ ${w}`);
   out.push("", `<sub>Checked ${result.dependencyCount} packages from ${result.lockfiles.join(", ") || "no lockfile"} with [Foster](https://github.com/foster-oss/foster).</sub>`);
   return out.join("\n");
