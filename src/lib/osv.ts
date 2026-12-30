@@ -211,12 +211,12 @@ export async function mavenCoverage(name: string, releases: string[]): Promise<M
  * The one release to move to: none of the fixable advisories covers it (the highest of their separate fixes may be
  * vulnerable on its own line). Where there is a choice: a final release for the platform in use, not on a line the
  * advisories skip (Spring Boot 3.0.0 is not listed because that line is out of support, not because it is fixed), and
- * without vulnerabilities of its own (`coverage`), except those that no release fixes.
+ * without vulnerabilities of its own (`coverage`), except those that no release fixes (`unfixed`).
  */
-export function mavenFix(vulns: VulnForDependency[], releases: string[], installed: string, coverage?: Map<string, string[]>): string | undefined {
+export function mavenFix(vulns: VulnForDependency[], releases: string[], installed: string, coverage?: Map<string, string[]>, unfixed = vulns.filter((v) => !v.fixedVersions.length).map((v) => v.advisory.id)): string | undefined {
   const fixable = vulns.filter((v) => v.fixedVersions.length).map((v) => ({ fixed: new Set(v.fixedVersions), between: new Set(v.betweenLines) }));
   if (!fixable.length) return undefined;
-  const open = new Set(vulns.filter((v) => !v.fixedVersions.length).map((v) => v.advisory.id));
+  const open = new Set(unfixed);
   const platform = mavenPlatform(installed.replace(/-preview$/i, ""));
   let left = releases.filter((r) => compareVersions(r, installed, "maven") > 0 && fixable.every((v) => v.fixed.has(r)));
   const prefer = (want: (r: string) => boolean) => {

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -48,6 +48,14 @@ describe("lockfile installs (npm ci and friends)", () => {
     expect(l("npm run build && yarn build && npm add")).toEqual([]);
     expect(installsSomething("npm test")).toBe(false);
     expect(installsSomething("npm ci")).toBe(true);
+  });
+
+  it("still reads the lockfile next to a link that points to itself", async () => {
+    const dir = lockDir({ crossenv: "0.0.2-security" });
+    const loop = join(dir, "bun.lock");
+    symlinkSync(loop, loop, "junction");
+    const r = await guardCommand("npm ci", healthy, async () => true, { ...quiet, cwd: dir, lockfileMalware: async (deps) => deps.map((dependency) => ({ dependency, report: { id: "MAL-1", url: "u", title: "Malicious code in crossenv", wholePackage: true } })) });
+    expect(r.decision).toBe("deny");
   });
 
   it("denies a lockfile install that would put known malware on disk", async () => {

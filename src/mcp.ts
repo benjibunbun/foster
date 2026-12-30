@@ -41,9 +41,10 @@ export function createMcpServer(): McpServer {
         return text([`${name} was not found on ${ecosystem}.${known.length ? "" : " Check the spelling: it may be a hallucinated or typosquatted name."}${notFoundHint(ecosystem, name, r.record?.name)}`, ...known, ...(r.warnings ?? []).map((w) => `Warning: ${w}`)].join("\n\n"));
       }
       const parts: string[] = [];
-      const malware = await malwareNotice(ecosystem, name, version, r.findings);
+      const warnings = r.warnings ?? [];
+      const malware = await malwareNotice(ecosystem, name, version, r.findings, warnings);
       const exists = version ? await versionExists(ecosystem, name, version) : true;
-      if (version && exists === null) (r.warnings ??= []).push(unconfirmed(ecosystem, version));
+      if (version && exists === null) warnings.push(...unconfirmed(ecosystem, version));
       if (exists === false) parts.push(`VERSION NOT FOUND: ${name}@${version} does not exist on ${ecosystem}. Check the version before adding it.`);
       if (malware) parts.push(malware);
       if (impersonatesFoster(ecosystem, name)) parts.push(`NOT FOSTER: ${fosterImpostorMessage(ecosystem, name)}`);
@@ -51,7 +52,7 @@ export function createMcpServer(): McpServer {
       for (const f of r.findings) parts.push(f.message);
       if (version && r.findings.length === 0) parts.push(`${name}@${version}: no known vulnerabilities.`);
       if (r.alternatives) parts.push(`Consider instead: ${describeAlternatives(r.alternatives)}`);
-      for (const w of r.warnings ?? []) parts.push(`Warning: ${w}`);
+      for (const w of warnings) parts.push(`Warning: ${w}`);
       if (r.record && (r.record.status === "dead" || r.record.status === "dormant"))
         parts.push("Advice: prefer a maintained alternative for new code; if you must use it, pin the version and watch for advisories.");
       return text(parts.join("\n\n"));

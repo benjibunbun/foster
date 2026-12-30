@@ -191,9 +191,11 @@ async function main(argv: string[]): Promise<number> {
       if (!ECOSYSTEMS.includes(ecosystem)) throw new UsageError(`--ecosystem must be one of ${ECOSYSTEMS.join(", ")}`);
       const { name, version } = parseSpec(arg, ecosystem);
       const result = await checkPackage(ecosystem, name, version, { includeStaged: values["include-staged"] });
-      const [malware, exists] = result.notFound ? [null, null] : await Promise.all([malwareNotice(ecosystem, name, version, result.findings), version ? versionExists(ecosystem, name, version) : Promise.resolve(null)]);
+      const warnings = result.warnings ?? [];
+      const [malware, exists] = result.notFound ? [null, null] : await Promise.all([malwareNotice(ecosystem, name, version, result.findings, warnings), version ? versionExists(ecosystem, name, version) : Promise.resolve(null)]);
       const versionMissing = exists === false;
-      if (version && exists === null && !result.notFound) (result.warnings ??= []).push(unconfirmed(ecosystem, version));
+      if (version && exists === null && !result.notFound) warnings.push(...unconfirmed(ecosystem, version));
+      if (warnings.length) result.warnings = warnings;
       // exit 1 when the package is malware, does not exist, or the version does not exist: `check x && add x` stops
       const code = result.notFound || versionMissing || malware || result.findings.some((f) => f.kind === "malicious") ? 1 : 0;
       if (values.json) {

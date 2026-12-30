@@ -114,6 +114,9 @@ describe("direct and transitive in reports", () => {
     );
     expect(text.match(/via unmaintained/g)).toHaveLength(1); // not for devalue (astro is maintained)
     expect(formatMarkdown(result)).toContain("replace `request` (unmaintained, will not move to the fix), or force 2.5.6");
+    // the advisory without a fix is not what 6.6.1 is for
+    const mixed = { ...result, findings: [result.findings[0]!, { kind: "unpatched-vulnerable" as const, dependency: dep("elliptic", false, ["request"]), status: "active" as const, severity: "HIGH" as const, advisories: adv, fixable: adv, fixedIn: "6.6.1", message: "" }] };
+    expect(formatMarkdown(mixed)).toContain("(unmaintained, will not move to the fix); 1 more: force 6.6.1 |");
   });
 
   it("markdown and SARIF carry the relation", () => {

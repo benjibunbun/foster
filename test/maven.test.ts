@@ -3,9 +3,10 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { notFoundHint, parseSpec, versionExists } from "../src/lib/check.js";
+import { malwareNotice, notFoundHint, parseSpec, unconfirmed, versionExists } from "../src/lib/check.js";
 import { unpatchedAdvisories } from "../src/lib/classify.js";
 import { getPackage, mavenReleases, type RawPackage } from "../src/lib/ecosystems.js";
+import type { IgnoreRule } from "../src/lib/ignore.js";
 import { detectLockfiles, readDependencies } from "../src/lib/lockfile.js";
 import { describeForDependency, isPatchedBuild, mavenFix, type OsvVuln } from "../src/lib/osv.js";
 import { formatMarkdown, formatText } from "../src/lib/report.js";
@@ -61,14 +62,14 @@ describe("Gradle lockfiles", () => {
     const dir = mkdtempSync(join(tmpdir(), "foster-maven-"));
     writeFileSync(join(dir, "requirements.txt"), "flask==2.0.1\n");
     writeFileSync(join(dir, "pom.xml"), "<project/>");
-    expect((await scanProject(dir, offline)).warnings.join(" ")).toMatch(/Java dependencies were not checked: pom\.xml .*mvn org\.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom/);
+    expect((await scanProject(dir, offline)).warnings.join(" ")).toMatch(/Java dependencies were not checked: `pom\.xml` .*mvn org\.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom/);
     expect((await scanProject(join(fixtures, "gradle"), offline)).warnings.join(" ")).not.toMatch(/Java/);
     const mixed = mkdtempSync(join(tmpdir(), "foster-maven-"));
     writeFileSync(join(mixed, "requirements.txt"), "flask==2.0.1\n");
     mkdirSync(join(mixed, "backend"));
     writeFileSync(join(mixed, "backend", "pom.xml"), "<project/>");
     const said = async (dir: string) => (await scanProject(dir, { ...offline, recursive: true })).warnings.find((w) => w.startsWith("Java")) ?? "";
-    expect(await said(mixed)).toMatch(/: backend\/pom\.xml does not .* in backend, then .*--sbom \S*\/backend\/target\/bom\.json/);
+    expect(await said(mixed)).toMatch(/: `backend\/pom\.xml` does not .* in `backend`, then .*--sbom \S*\/backend\/target\/bom\.json/);
     // one locked module says nothing about the others, and a locked build script nothing about the project
     const put = (file: string, text: string) => (mkdirSync(join(mixed, file, ".."), { recursive: true }), writeFileSync(join(mixed, file), text));
     put("locked/build.gradle", "dependencies {}");
@@ -79,7 +80,16 @@ describe("Gradle lockfiles", () => {
     put("plain/build.gradle", "apply plugin: 'base'");
     for (const d of ["odd/build.gradle", "odd/pom.xml", "odd/gradle.lockfile"]) mkdirSync(join(mixed, d), { recursive: true }); // folders
     put("a`$(id)/deep/pom.xml", "<project/>");
-    expect(await said(mixed)).toMatch(/: backend\/pom\.xml, my app\/build\.gradle, a\?\?\?id\?\/deep\/pom\.xml do not list/);
+    expect(await said(mixed)).toMatch(/: `backend\/pom\.xml`, `my app\/build\.gradle`, `a\?\?\?id\?\/deep\/pom\.xml` do not list/);
+  });
+
+  it("does not take the empty lockfile of a multi-project build for the whole build", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "foster-maven-"));
+    writeFileSync(join(dir, "settings.gradle"), "include 'app'\n");
+    writeFileSync(join(dir, "gradle.lockfile"), "# comment\nempty=\n");
+    const r = await scanProject(dir, offline);
+    expect(r.warnings.join(" ")).toMatch(/Java dependencies were not checked: `settings\.gradle`/);
+    for (const text of [formatText(r), formatMarkdown(r)]) expect(text).toMatch(/Nothing was checked/);
   });
 
   it("does not repeat the Java warning on a pull request that changes no build file", async () => {
@@ -95,6 +105,42 @@ describe("Gradle lockfiles", () => {
     expect((await scanProject(dir, { ...offline, since: "HEAD" })).warnings.join(" ")).not.toMatch(/Java/);
     writeFileSync(join(dir, "pom.xml"), "<project> </project>");
     expect((await scanProject(dir, { ...offline, since: "HEAD" })).warnings.join(" ")).toMatch(/Java/);
+  });
+
+  it("names the module or version catalog a pull request changes, and does not call that no change", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "foster-maven-"));
+    const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { stdio: "pipe" });
+    const put = (file: string, text: string) => (mkdirSync(join(dir, file, ".."), { recursive: true }), writeFileSync(join(dir, file), text));
+    git("init", "-q");
+    for (const f of ["pom.xml", "service/pom.xml", "other/pom.xml"]) put(f, "<project/>\n");
+    put("app/build.gradle", "dependencies { }\n");
+    put("app/gradle/libs.versions.toml", "[versions]\n");
+    put("requirements.txt", "flask==2.0.1\n");
+    git("add", ".");
+    git("commit", "-qm", "x");
+    const scan = async () => formatMarkdown(await scanProject(dir, { ...offline, recursive: true, since: "HEAD" }));
+    expect(await scan()).toMatch(/No dependency changes\. ✅/);
+    put("service/pom.xml", "<project><x/></project>\n");
+    const module = await scan();
+    expect(module).toMatch(/not checked: `service\/pom\.xml` does not list .*makeAggregateBom`, then `foster-oss scan --sbom \S*[^e]\/target\/bom\.json/);
+    expect(module).toMatch(/Nothing was checked: Foster cannot read what changed/);
+    expect(module).not.toMatch(/✅/);
+    put("service/pom.xml", "<project/>\n");
+    put("app/gradle/libs.versions.toml", "[versions]\nlog4j = '2.14.1'\n");
+    expect(await scan()).toMatch(/not checked: `app\/gradle\/libs\.versions\.toml`/);
+    put("app/gradle/libs.versions.toml", "[versions]\n");
+    put("new/build.gradle", "dependencies { }\n"); // not added to git yet
+    expect(await scan()).toMatch(/not checked: `new\/build\.gradle`/);
+  });
+});
+
+describe("check", () => {
+  it("says when nobody could be asked about malware, and does not claim to have asked Packagist", async () => {
+    vi.stubGlobal("fetch", async () => new Response("down", { status: 400 }));
+    const warnings: string[] = [];
+    expect(await malwareNotice("npm", "crossenv", undefined, [], warnings)).toBeNull();
+    expect(warnings.join()).toMatch(/could not ask OSV about known malware/);
+    expect([unconfirmed("packagist", "1.0.0"), unconfirmed("maven", "1.0").length]).toEqual([[], 1]);
   });
 });
 
@@ -199,6 +245,23 @@ describe("Java advisories", () => {
     expect(f?.message).toMatch(/1 advisory\(ies\) with no fix anywhere.* 1 more is fixed upstream in 2\.2: upgrade for that one\./);
     const md = formatMarkdown({ dir: ".", scannedAt: "", lockfiles: ["gradle.lockfile"], dependencyCount: 1, findings: [f!], summary: summarize([f!]), warnings: [] });
     expect(md).toContain("; 1 more: upgrade to 2.2 |");
+  });
+
+  it("names the same release when the advisory without a fix is ignored", async () => {
+    const all = [vuln("x.ign:core", [[{ introduced: "0" }]], "GHSA-1010-1010-1010"), vuln("x.ign:core", [[{ introduced: "0" }, { fixed: "2.2" }]], "GHSA-2020-2020-2020"), vuln("x.ign:core", [[{ introduced: "2.2" }, { fixed: "2.3" }]], "GHSA-3030-3030-3030")];
+    stub({ "x.ign:core": all }, { "x.ign:core": ["2.1", "2.2", "2.3"] });
+    const answer = fetch;
+    // the third says nothing about 2.1
+    vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => (String(url).includes("querybatch") ? new Response(JSON.stringify({ results: [{ vulns: all.slice(0, 2).map((v) => ({ id: v.id })) }] })) : answer(url, init)));
+    const fixedIn = async (ignore: IgnoreRule[]) => (await analyzeDependencies([dep("x.ign:core", "2.1")], { registryFile: offline.registryFile, indexFile: offline.indexFile, ignore }))[0]?.fixedIn;
+    expect([await fixedIn([]), await fixedIn([{ ecosystem: null, name: "x.ign:core", advisory: "GHSA-1010-1010-1010" }])]).toEqual(["2.3", "2.3"]);
+  });
+
+  it("does not count the advisory a patch fixes among the ones an upgrade fixes", async () => {
+    stub({ ip: ["GHSA-2p57-rm9w-gvfp", "GHSA-4040-4040-4040"].map((id) => vuln("ip", [[{ introduced: "0" }, { fixed: "2.0.2" }]], id)) }, {});
+    const [f] = await analyzeDependencies([{ ...dep("ip", "2.0.1"), ecosystem: "npm" }], { registryFile: offline.registryFile, indexFile: offline.indexFile, includeStaged: true });
+    expect([f?.kind, f?.advisories.map((a) => a.id), f?.fixable?.map((a) => a.id)]).toEqual(["patch-available", ["GHSA-2p57-rm9w-gvfp"], ["GHSA-4040-4040-4040"]]);
+    expect(f?.message).toMatch(/1 more is fixed upstream in 2\.0\.2/);
   });
 
   it("does not take a build stamp for the newest release", async () => {

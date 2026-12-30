@@ -48,7 +48,7 @@ export async function checkPackage(ecosystem: Ecosystem, name: string, version?:
   const warnings: string[] = [];
   if (version) {
     const dep = { ecosystem, name, version, direct: true, source: "cli" };
-    const records = new Map(record ? [[indexKey(ecosystem, name), record] as const] : []);
+    const records = new Map(record && !notFound ? [[indexKey(ecosystem, name), record] as const] : []);
     findings = await analyzeDependencies([dep], { includeStaged: opts.includeStaged, deep: false, records }, warnings);
     patch = findPatch(await loadRegistry(), dep, opts.includeStaged);
   }
@@ -66,11 +66,14 @@ export function notFoundHint(ecosystem: Ecosystem, name: string, similar?: strin
  * What `check` says about known malware: with no version a package check looks at the latest release
  * only, and a package taken down for malware (crossenv) or hijacked in a few releases (ua-parser-js)
  * would read as merely unmaintained. Asks OSV about the package as a whole; null when nothing is known
- * or the lookup fails (it fails open, like every other lookup).
+ * or the lookup fails (it fails open, like every other lookup, with a warning).
  */
-export async function malwareNotice(ecosystem: Ecosystem, name: string, version: string | undefined, findings: Finding[]): Promise<string | null> {
+export async function malwareNotice(ecosystem: Ecosystem, name: string, version: string | undefined, findings: Finding[], warnings: string[]): Promise<string | null> {
   if (findings.some((f) => f.kind === "malicious")) return null;
-  const reports = await malwareReports(ecosystem, name, version).catch(() => []);
+  const reports = await malwareReports(ecosystem, name, version).catch((err: Error) => {
+    if (!version) warnings.push(`could not ask OSV about known malware: ${err.message}`); // with a version, the lookup of its advisories covers it
+    return [];
+  });
   if (reports.length === 0) return null;
   const list = reports.slice(0, 3).map((r) => `${r.id} (${r.url})`).join(", ");
   if (version || reports.some((r) => r.wholePackage))
@@ -78,8 +81,8 @@ export async function malwareNotice(ecosystem: Ecosystem, name: string, version:
   return `MALWARE: some releases of ${name} (${ecosystem}) were malicious: ${list}. Check the exact version before you install or keep it.`;
 }
 
-/** For a version nobody could confirm: the registry did not answer. */
-export const unconfirmed = (ecosystem: Ecosystem, version: string) => `could not ask the ${ecosystem} registry whether version ${version} exists`;
+/** For a version nobody could confirm: the registry did not answer. Foster does not ask Packagist. */
+export const unconfirmed = (ecosystem: Ecosystem, version: string): string[] => (ecosystem === "packagist" ? [] : [`could not ask the ${ecosystem} registry whether version ${version} exists`]);
 
 const PATIENT = { timeoutMs: 10_000, retries: 1 };
 const e = encodeURIComponent;

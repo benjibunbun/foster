@@ -5,7 +5,8 @@
 **`scan` and `check` cover Java (Maven)** (#5).
 - `scan` reads `gradle.lockfile` (also the `buildscript-` and `settings-` ones), and Maven packages in an SBOM, which
   were skipped before. A `pom.xml` does not list the versions that get installed, so `scan` names the build files it
-  could not check and the command that writes an SBOM (with `--since`, only the build files that changed).
+  could not check and the command that writes an SBOM (with `--since`, only the build files and version catalogs that
+  changed, and the report no longer says "No dependency changes" then).
 - `foster-oss check org.apache.logging.log4j:log4j-core@2.14.1 --ecosystem maven` (`group:artifact:version` works too).
 - "Fixed in" is a release that is on Maven Central and that none of the advisories covers (for a package that is not
   there, such as `androidx.*`, it is the version the advisory names). Where there is a choice, it is one without
@@ -39,7 +40,8 @@ confirm that a version exists. For a package that is not found it still prints t
 **`scan --offline` and `fund` say when the Orphan Index has no packages of an ecosystem**, instead of finding nothing.
 
 **Packages whose project moved away from an archived repository are no longer called dead**: `image-size`,
-`prosemirror-transform`, `spin`, `dirs`. They still release, from another host than the one that was archived.
+`prosemirror-transform`, `spin`, `dirs`. They still release, from another host than the one that was archived. `check`
+and `guard` know this now, `scan` and `fund` with the Orphan Index's next weekly refresh.
 
 **`check` and the Orphan Index go by GitHub's advisories only, as before.** On 29 December the package data Foster reads
 started to include OSV's copies. Some only say that a crate is unmaintained, and `foster-oss check paste --ecosystem cargo`

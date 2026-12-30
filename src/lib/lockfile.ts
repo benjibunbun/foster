@@ -65,7 +65,14 @@ export function detectLockfiles(dir: string): LockfileInfo[] {
   return CANDIDATES.filter((c) => isFile(join(dir, c.file)));
 }
 
-export const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+/** Never throws: a link that points to itself, or a folder nobody may read, must not end the check of everything else. */
+export function isFile(path: string): boolean {
+  try {
+    return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+  } catch {
+    return false;
+  }
+}
 
 /** Read a text file, dropping a UTF-8 byte order mark (common on Windows) so JSON.parse accepts it. */
 export function readText(path: string): string {
@@ -256,7 +263,7 @@ export function readDependencies(dir: string, lock: LockfileInfo, textOverride?:
 }
 
 /** Gradle's lockfiles: "group:artifact:version=configurations" per line. */
-function parseGradleLock(text: string): [string, string][] {
+export function parseGradleLock(text: string): [string, string][] {
   return [...text.matchAll(/^([^\s#:=]+:[^\s:=]+):([^\s:=]+)=/gm)].map((m) => [m[1]!, m[2]!]);
 }
 

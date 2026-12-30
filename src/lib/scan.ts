@@ -7,7 +7,7 @@ import { findPatch, indexByName, indexKey, loadOrphanIndex, loadRegistry, notInI
 import { getPackage, mavenReleases, onMavenCentral } from "./ecosystems.js";
 import { mapLimit } from "./http.js";
 import { findIgnoreRule, loadIgnoreRules, type IgnoreRule } from "./ignore.js";
-import { detectLockfiles, isFile, mergeInto, readDependencies, readText } from "./lockfile.js";
+import { detectLockfiles, isFile, mergeInto, parseGradleLock, readDependencies, readText } from "./lockfile.js";
 import { askable, describeForDependency, isInformational, isMalwareRecord, isPatchedBuild, getVulns, namedFixes, openHijack, lowestFixAbove, mavenCoverage, mavenFix, newerReleaseEscapes, plainText, queryBatch, type OsvVuln, type VulnForDependency } from "./osv.js";
 import { compareVersions, rangeIncludes } from "./versions.js";
 import { alternativesFor } from "./replacements.js";
@@ -81,25 +81,53 @@ export function projectDir(dirInput: string): string {
 /** A folder name comes from the repository: not as markdown, and not as shell code in a command to paste. */
 const shownPath = (path: string) => path.replace(/\\/g, "/").replace(/[^\p{L}\p{N} ./@+~:_-]/gu, "?");
 
+/** Is `path` the folder `parent`, or inside it? */
+const within = (path: string, parent: string) => `${path}${sep}`.startsWith(`${parent}${sep}`);
+
 /**
  * Java build files whose dependencies nobody looked at, nearest to the root first. Most Java projects have no lockfile,
  * and a build file does not say which versions end up installed. With `since`, only those that changed.
  */
 function uncheckedJava(folders: string[], since?: string): string[] {
-  const has = (d: string, f: string) => isFile(join(d, f));
-  const poms = folders.filter((d) => has(d, "pom.xml"));
+  const lines = (text: string) => text.replace(/\r\n/g, "\n");
+  const read = (f: string) => {
+    try {
+      return lines(readText(f));
+    } catch {
+      return null; // unreadable: not checked either
+    }
+  };
+  // a multi-project build's own lockfile can be empty, with the dependencies in its subprojects
+  const locked = (d: string) => isFile(join(d, "gradle.lockfile")) && parseGradleLock(read(join(d, "gradle.lockfile")) ?? "").length > 0;
+  const touched = since ? changedFiles(folders[0]!, since) : null;
+  // git lists a file whose line endings alone differ
+  const changed = (f: string) => !since || !touched || (touched.some((t) => within(f, t)) && lines(lockfileAt(dirname(f), basename(f), since).text ?? "\0") !== read(f));
+  const poms = folders.filter((d) => isFile(join(d, "pom.xml")) && changed(join(d, "pom.xml")));
+  // the versions of a whole Gradle build can be in this one file
+  const catalogs = since && !folders.some(locked) ? folders.map((d) => join(d, "gradle", "libs.versions.toml")).filter((f) => isFile(f) && changed(f)) : [];
   const files = folders.flatMap((d) => {
-    if (has(d, "gradle.lockfile")) return [];
+    if (locked(d)) return [];
     // a pom.xml under another one is a module of that build
-    if (has(d, "pom.xml")) return poms.some((p) => p !== d && d.startsWith(p + sep)) ? [] : [join(d, "pom.xml")];
-    const gradle = ["build.gradle", "build.gradle.kts"].map((f) => join(d, f)).find((f) => isFile(f) && /\bdependencies\b/.test(readText(f)));
-    if (gradle) return [gradle];
+    if (isFile(join(d, "pom.xml"))) return poms.includes(d) && !poms.some((p) => p !== d && within(d, p)) ? [join(d, "pom.xml")] : [];
+    const gradle = ["build.gradle", "build.gradle.kts"].map((f) => join(d, f)).find((f) => isFile(f) && /\bdependencies\b/.test(read(f) ?? "dependencies"));
+    if (gradle) return changed(gradle) ? [gradle] : [];
     // only the root was asked for: its subprojects hold the dependencies
-    return folders.length === 1 ? ["settings.gradle", "settings.gradle.kts"].map((f) => join(d, f)).filter(isFile).slice(0, 1) : [];
+    return folders.length === 1 ? ["settings.gradle", "settings.gradle.kts"].map((f) => join(d, f)).filter((f) => isFile(f) && changed(f)).slice(0, 1) : [];
   });
   const depth = (f: string) => f.split(sep).length;
-  const lines = (text?: string | null) => text?.replace(/\r\n/g, "\n");
-  return files.filter((f) => !since || lines(lockfileAt(dirname(f), basename(f), since).text) !== lines(readText(f))).sort((a, b) => depth(a) - depth(b));
+  return [...files, ...catalogs].sort((a, b) => depth(a) - depth(b));
+}
+
+/** Files and folders under `dir` that differ from the git ref, new ones too; null when git cannot say. */
+function changedFiles(dir: string, ref: string): string[] | null {
+  const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28 }).toString("utf8");
+  try {
+    const commit = git("rev-parse", "--verify", "--quiet", `${ref}^{commit}`).trim();
+    const names = git("diff", "--name-only", "--no-renames", "--relative", "-z", commit, "--") + git("ls-files", "--others", "--exclude-standard", "-z");
+    return names.split("\0").filter(Boolean).map((f) => join(dir, f.replace(/\/$/, "")));
+  } catch {
+    return null;
+  }
 }
 
 export async function scanProject(dirInput: string, opts: ScanOptions = {}): Promise<ScanResult> {
@@ -136,12 +164,15 @@ export async function scanProject(dirInput: string, opts: ScanOptions = {}): Pro
   }
   const java = uncheckedJava(folders, opts.since);
   if (java.length) {
-    const shown = java.slice(0, 3).map((f) => shownPath(relative(dir, f)));
+    // as code: in a pull request comment a bare "@name" would mention someone
+    const shown = java.slice(0, 3).map((f) => `\`${shownPath(relative(dir, f))}\``);
     const pom = java.find((f) => f.endsWith("pom.xml"));
-    const folder = pom && shownPath(relative(dir, dirname(pom)));
-    const bom = pom && shownPath(relative(process.cwd(), join(dirname(pom), "target", "bom.json")));
-    const how = pom
-      ? `run \`mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom\`${folder && ` in ${folder}`}, then \`foster-oss scan --sbom ${/ /.test(bom!) ? `"${bom}"` : bom}\``
+    // the folder of the whole build, also when only a module of it changed
+    const build = pom && folders.find((d) => isFile(join(d, "pom.xml")) && within(pom, d));
+    const folder = build && shownPath(relative(dir, build));
+    const bom = build && shownPath(relative(process.cwd(), join(build, "target", "bom.json")));
+    const how = build
+      ? `run \`mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom\`${folder && ` in \`${folder}\``}, then \`foster-oss scan --sbom ${/ /.test(bom!) ? `"${bom}"` : bom}\``
       : "turn on Gradle's dependency locking (gradle.lockfile), or write an SBOM with the CycloneDX plugin and use `foster-oss scan --sbom <file>`";
     warnings.push(`Java dependencies were not checked: ${shown.join(", ")}${java.length > 3 ? ` and ${java.length - 3} more` : ""} ${java.length === 1 ? "does" : "do"} not list the versions that get installed. To check them, ${how}`);
   }
@@ -282,8 +313,8 @@ export async function analyzeDependencies(listed: Dependency[], opts: ScanOption
     dep: Dependency;
     vulns: VulnForDependency[];
     record?: OrphanRecord;
-    /** Has an advisory without a fix, ignored or not: its maintenance status matters to the other findings. */
-    unfixed: boolean;
+    /** Its advisories without a fix, ignored or not: its maintenance status then matters to the other findings. */
+    unfixed: string[];
   }
   const pending: Pending[] = deps.map((dep, i) => {
     const vulns: VulnForDependency[] = [];
@@ -297,7 +328,7 @@ export async function analyzeDependencies(listed: Dependency[], opts: ScanOption
     }
     // from git or a URL: the registry's advisories and status describe another artefact. Known malware stays.
     const counted = dep.external ? vulns.filter((v) => v.isMalware) : vulns;
-    const unfixed = counted.some((v) => v.fixedVersions.length === 0);
+    const unfixed = counted.filter((v) => v.fixedVersions.length === 0).map((v) => v.advisory.id);
     if (dep.external) return { dep, vulns: counted, record: undefined, unfixed };
     const record = index.get(indexKey(dep.ecosystem, dep.name));
     // Offline, fall back to the index's own list of unpatched advisories for this package.
@@ -312,7 +343,7 @@ export async function analyzeDependencies(listed: Dependency[], opts: ScanOption
 
   // 3. Live maintenance lookups for vulnerable packages the index does not cover.
   if (!opts.offline && opts.deep !== false) {
-    const needLookup = pending.filter((p) => p.unfixed && !p.record);
+    const needLookup = pending.filter((p) => p.unfixed.length && !p.record);
     const unique = [...new Map(needLookup.map((p) => [indexKey(p.dep.ecosystem, p.dep.name), p.dep])).values()].slice(0, opts.deepLimit ?? 50);
     const looked = new Map<string, OrphanRecord>();
     await mapLimit(unique, 4, async (dep) => {
@@ -352,7 +383,7 @@ export async function analyzeDependencies(listed: Dependency[], opts: ScanOption
     const fixable: AdvisorySummary[] = [];
     const fixes: string[] = [];
     const released = releases.get(p.dep.name);
-    const javaFix = released && mavenFix(p.vulns, released.versions, p.dep.version, released.coverage);
+    const javaFix = released && mavenFix(p.vulns, released.versions, p.dep.version, released.coverage, p.unfixed);
     for (const v of p.vulns) {
       if (v.fixedVersions.length > 0) {
         fixable.push(v.advisory);
@@ -401,11 +432,12 @@ function toFinding(
   const patch = patched.length ? found : undefined;
   const label = `${dep.name}@${dep.version}`;
   // the other advisories, which an upgrade does fix: one without a fix must not hide them
-  const also = fixable.length ? { fixable, ...(fixedIn ? { fixedIn } : {}) } : {};
-  const alsoText = fixable.length ? ` ${fixable.length} more ${fixable.length === 1 ? "is" : "are"} fixed upstream${fixedIn ? ` in ${fixedIn}` : ""}: upgrade for ${fixable.length === 1 ? "that one" : "those"}.` : "";
+  const others = fixable.filter((a) => !patch?.advisories.includes(a.id));
+  const also = others.length ? { fixable: others, ...(fixedIn ? { fixedIn } : {}) } : {};
+  const alsoText = others.length ? ` ${others.length} more ${others.length === 1 ? "is" : "are"} fixed upstream${fixedIn ? ` in ${fixedIn}` : ""}: upgrade for ${others.length === 1 ? "that one" : "those"}.` : "";
 
   if (patch) {
-    const advisories = unpatched.length ? unpatched : patched.map((id) => ({ id, url: id.startsWith("GHSA-") ? `https://github.com/advisories/${id}` : `https://osv.dev/vulnerability/${id}`, severity: "UNKNOWN" as Severity, title: id }));
+    const advisories = unpatched.length ? unpatched : patched.map((id) => fixable.find((a) => a.id === id) ?? { id, url: id.startsWith("GHSA-") ? `https://github.com/advisories/${id}` : `https://osv.dev/vulnerability/${id}`, severity: "UNKNOWN" as Severity, title: id });
     return {
       kind: "patch-available",
       dependency: dep,

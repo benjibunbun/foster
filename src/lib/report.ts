@@ -81,8 +81,12 @@ export function ignoredLines(result: ScanResult, markdown = false): string[] {
   ];
 }
 
-/** Nothing to check is not a clean project. */
-const nothingChecked = (result: ScanResult) => result.dependencyCount === 0 && !result.since && (!result.lockfiles.length || result.warnings.some((w) => /^no supported packages|were not checked$/.test(w)));
+/** Nothing to check is not a clean project, and a change that Foster cannot read is not "no change". */
+function nothingChecked(result: ScanResult): string | null {
+  const unread = result.warnings.some((w) => /^no supported packages|were not checked/.test(w));
+  if (result.dependencyCount > 0 || !(unread || (!result.since && !result.lockfiles.length))) return null;
+  return `Nothing was checked: ${result.since ? "Foster cannot read what changed, see the warning" : result.lockfiles.length ? "no package here that Foster can look up" : "no supported lockfile here"}.`;
+}
 /** Folder names come from the repository, and Linux allows any character in them. */
 const printable = (s: string) => s.replace(/\p{Cc}/gu, "?");
 
@@ -98,7 +102,8 @@ export function formatText(result: ScanResult, color = false, showAll = false): 
   lines.push("");
   if (result.findings.length === 0) {
     // an empty folder is not a clean project: say that nothing was checked
-    lines.push(nothingChecked(result) ? c(33, `Nothing was checked: ${result.lockfiles.length ? "no package here that Foster can look up" : "no supported lockfile here"}.`) : c(32, "No orphaned or unpatched dependencies found."));
+    const nothing = nothingChecked(result);
+    lines.push(nothing ? c(33, nothing) : c(32, "No orphaned or unpatched dependencies found."));
     if (result.ignored) lines.push("", ...ignoredLines(result));
     return lines.join("\n");
   }
@@ -169,7 +174,7 @@ export function formatMarkdown(result: ScanResult): string {
   const out: string[] = ["## 🏠 Foster dependency check", ""];
   if (result.since) out.push(`Dependencies **added or changed** since \`${shortRef(result.since)}\` (${result.unchangedCount ?? 0} unchanged packages skipped).`, "");
   if (result.findings.length === 0) {
-    out.push(nothingChecked(result) ? `Nothing was checked: ${result.lockfiles.length ? "no package here that Foster can look up" : "no supported lockfile found"}.` : result.since && result.dependencyCount === 0 ? "No dependency changes. ✅" : `No orphaned or unpatched dependencies among ${result.dependencyCount} ${result.since ? "new or changed " : ""}packages. ✅`);
+    out.push(nothingChecked(result) ?? (result.since && result.dependencyCount === 0 ? "No dependency changes. ✅" : `No orphaned or unpatched dependencies among ${result.dependencyCount} ${result.since ? "new or changed " : ""}packages. ✅`));
   } else {
     for (const kind of Object.keys(KIND_TITLE) as FindingKind[]) {
       const group = result.findings.filter((f) => f.kind === kind);
@@ -183,11 +188,11 @@ export function formatMarkdown(result: ScanResult): string {
       for (const f of group) {
         const adv = f.advisories.slice(0, 3).map((a) => `[${a.id}](${a.url})`).join(", ") || "-";
         const stuck = stuckBehind(f, result.findings);
-        const others = f.fixable && f.fixedIn ? `; ${f.fixable.length} more: upgrade to ${f.fixedIn}` : "";
+        const others = f.fixable && f.fixedIn ? `; ${f.fixable.length} more: ${stuck ? "force" : "upgrade to"} ${f.fixedIn}` : "";
         const action = f.kind === "malicious"
           ? `**remove now**${f.fixedIn ? ` (or move to ${f.fixedIn})` : ""}, then rotate credentials`
           : stuck
-          ? `replace ${stuck.map((n) => `\`${n}\``).join(", ")} (unmaintained, will not move to the fix)${f.fixedIn ? `, or force ${f.fixedIn}` : ""}`
+          ? `replace ${stuck.map((n) => `\`${n}\``).join(", ")} (unmaintained, will not move to the fix)${f.fixedIn && !f.fixable ? `, or force ${f.fixedIn}` : ""}`
           : f.kind === "patch-available"
             ? `\`npx foster-oss@latest fix\` → \`${f.patch!.replacement.name}@${f.patch!.replacement.version}\``
             : f.kind === "upgrade-available"
