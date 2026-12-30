@@ -108,12 +108,14 @@ function uncheckedJava(folders: string[], since?: string): string[] {
     return build ?? settings ?? [];
   });
 
+  if (!unread.length) return [];
+
   const root = folders[0]!;
   const repos = new Map(since ? [[root, changedBuildFiles(root, since)]] : []);
   const changed = (f: string) => {
     if (!since) return true;
     let repo = dirname(f);
-    while (repo !== root && !existsSync(join(repo, ".git"))) repo = dirname(repo);
+    while (repo !== root && !existsSync(join(repo, ".git")) && dirname(repo) !== repo) repo = dirname(repo);
     if (!repos.has(repo)) repos.set(repo, changedBuildFiles(repo, since));
     // a submodule does not know the ref of the repository around it: no warning on every pull request for that
     return repos.get(repo)?.has(fileKey(f)) ?? (repo === root || !repos.get(root));
@@ -123,7 +125,8 @@ function uncheckedJava(folders: string[], since?: string): string[] {
   // a pom.xml under another one is a module of that build
   const isModule = (f: string) => {
     if (!f.endsWith("pom.xml")) return false;
-    for (let d = dirname(f); d !== root; ) if (pomFolders.has((d = dirname(d)))) return true;
+    // a drive root can be written in two ways: `\\?\C:` and `\\?\C:\`
+    for (let d = dirname(f); d !== root && dirname(d) !== d; ) if (pomFolders.has((d = dirname(d)))) return true;
     return false;
   };
   // the versions of a whole Gradle build can be in this one file
@@ -135,9 +138,9 @@ function uncheckedJava(folders: string[], since?: string): string[] {
 /** Git and the disk can disagree about upper and lower case, and about how an accent is written. */
 const fileKey = (path: string) => path.normalize("NFC").toLowerCase();
 
-/** The Java build files under a folder that differ from the git ref, new ones too; null when git cannot say. */
+/** The Java build files under a folder that differ from the git ref, new ones too; null when git cannot say, or not in time (links that lead in circles). */
 function changedBuildFiles(dir: string, ref: string): Set<string> | null {
-  const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28 }).toString("utf8").split("\0").filter(Boolean);
+  const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28, timeout: 5_000 }).toString("utf8").split("\0").filter(Boolean);
   const files = ["--", "*pom.xml", "*.gradle", "*.gradle.kts", "*libs.versions.toml"];
   try {
     const commit = git("rev-parse", "--verify", "--quiet", `${ref}^{commit}`).join("").trim();
