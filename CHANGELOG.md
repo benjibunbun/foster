@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.1
 
 **Security: `guard` could miss known malware in a lockfile or a requirements file.** Upgrade if you use the hook, or
 `guard` in CI. All earlier versions are affected. `guard` and `scan` now go by what the package manager would
@@ -11,7 +11,8 @@ download, for npm, yarn, pnpm, bun, pip and uv, and more of what they cannot rea
   line.
 - Versions that a `pyproject.toml` pins are checked as such. They were looked up as the latest release.
 - `scan` reads the other lockfiles when one of them cannot be read, names it, and exits with 3. It used to stop at the
-  first. It also says how many packages of a `requirements.txt` it left out because they have no exact version.
+  first. It also says how many packages of a `requirements.txt` it left out because they have no exact version. `fix`
+  exits with 3 too when it cannot read the lockfile, and changes nothing.
 - A `yarn.lock` with merge conflicts is read on both sides, because yarn merges such a file by itself.
 - `npm install x` in a fresh clone installs the whole lockfile, so all of it is checked, not only `x`. A locked package
   that the command itself replaces (`npm install chalk@5.6.2`) does not count.

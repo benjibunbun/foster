@@ -156,7 +156,7 @@ describe("Gradle lockfiles", () => {
     expect(formatMarkdown(await scanProject(dir, { ...offline, recursive: true, since: outer }))).toMatch(/No dependency changes\. ✅/);
     for (const f of ["pom.xml", "service/pom.xml", "other/pom.xml"]) put(f, "<project>2</project>\n");
     expect(await scan()).toMatch(/not checked: `pom\.xml` does not list/);
-  });
+  }, 20_000); // dozens of git processes, about 4 s on Windows
 });
 
 describe("check", () => {
